@@ -31,8 +31,8 @@ export function CreateScheduleDialog({ onClose, onSave }: CreateScheduleDialogPr
 
   return (
     <ModalDialog
-      title="새 일정 만들기"
-      description="반복 실행할 AI 작업의 기본 정보를 입력하세요."
+      title="새 자동화 만들기"
+      description="반복 실행할 AI 작업의 기본 정보를 입력하세요. 프롬프트와 메모리는 생성 후 상세 화면에서 설정할 수 있습니다."
       onClose={onClose}
       labelledBy="create-schedule-title"
       footer={
@@ -44,7 +44,7 @@ export function CreateScheduleDialog({ onClose, onSave }: CreateScheduleDialogPr
     >
       <form id="create-schedule-form" className="schedule-form" onSubmit={handleSubmit}>
         <label>
-          <span>일정 이름</span>
+          <span>자동화 이름</span>
           <input
             autoFocus
             required

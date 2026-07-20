@@ -10,22 +10,22 @@ export async function generateMetadata(): Promise<Metadata> {
   const imageUrl = new URL("/og.png", origin).toString();
 
   return {
-    title: "Schedio — AI 자동화 일정",
-    description: "오늘 실행되는 AI 자동화 일정과 문제 상황을 한눈에 확인하세요.",
+    title: "Schedio — 결과가 다음 실행을 바꾸는 AI 자동화",
+    description: "예약 프롬프트의 구조화 결과를 확인하고 사용자 결정을 다음 실행 메모리에 반영하세요.",
     icons: {
       icon: "/favicon.svg",
       shortcut: "/favicon.svg",
     },
     openGraph: {
-      title: "Schedio — AI 자동화 일정",
-      description: "오늘 실행되는 AI 자동화 일정과 문제 상황을 한눈에 확인하세요.",
+      title: "Schedio — 결과가 다음 실행을 바꾸는 AI 자동화",
+      description: "예약 프롬프트의 구조화 결과를 확인하고 사용자 결정을 다음 실행 메모리에 반영하세요.",
       images: [{ url: imageUrl, width: 1536, height: 1024, alt: "Schedio AI 자동화 일정 대시보드" }],
       type: "website",
     },
     twitter: {
       card: "summary_large_image",
-      title: "Schedio — AI 자동화 일정",
-      description: "오늘 실행되는 AI 자동화 일정과 문제 상황을 한눈에 확인하세요.",
+      title: "Schedio — 결과가 다음 실행을 바꾸는 AI 자동화",
+      description: "예약 프롬프트의 구조화 결과를 확인하고 사용자 결정을 다음 실행 메모리에 반영하세요.",
       images: [imageUrl],
     },
   };

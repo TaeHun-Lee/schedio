@@ -47,7 +47,7 @@ export function Header({
 
         <button className="primary-button create-button" type="button" onClick={onCreateSchedule}>
           <Plus size={19} aria-hidden="true" />
-          <span>새 일정 만들기</span>
+          <span>새 자동화</span>
         </button>
       </div>
     </header>

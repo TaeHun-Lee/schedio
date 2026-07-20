@@ -3,6 +3,10 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./schema";
 
 export function getDb() {
+  return drizzle(getD1(), { schema });
+}
+
+export function getD1() {
   const { DB } = env as unknown as { DB?: D1Database };
 
   if (!DB) {
@@ -11,5 +15,5 @@ export function getDb() {
     );
   }
 
-  return drizzle(DB, { schema });
+  return DB;
 }
