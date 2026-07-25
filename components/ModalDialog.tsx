@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 interface ModalDialogProps {
   title: string;
@@ -27,9 +27,7 @@ export function ModalDialog({
     const dialog = dialogRef.current;
     const focusableSelector =
       'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-    const focusable = dialog?.querySelectorAll<HTMLElement>(focusableSelector);
-    focusable?.[0]?.focus();
+    dialog?.querySelector<HTMLElement>(focusableSelector)?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -37,7 +35,6 @@ export function ModalDialog({
         onClose();
         return;
       }
-
       if (event.key !== "Tab" || !dialog) return;
       const items = Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector));
       if (!items.length) return;
@@ -61,9 +58,12 @@ export function ModalDialog({
   }, [onClose]);
 
   return (
-    <div className="modal-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <div
         className="modal-card"
         role="dialog"

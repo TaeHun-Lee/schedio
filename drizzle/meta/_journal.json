@@ -15,6 +15,20 @@
       "when": 1784560172040,
       "tag": "0001_loose_khan",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1784962875501,
+      "tag": "0002_orange_riptide",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1784965548091,
+      "tag": "0003_hesitant_riptide",
+      "breakpoints": true
     }
   ]
 }

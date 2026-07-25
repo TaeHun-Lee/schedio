@@ -1,50 +1,45 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import type { ScheduleDraft } from "@/types/schedule";
-import type { MemoryStatus } from "@/types/automation";
+import { LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
+import type {
+  CreateAutomationInput,
+  MemoryStatus,
+  ScheduleKind,
+} from "@/types/automation";
 import { ModalDialog } from "./ModalDialog";
 
 interface CreateScheduleDialogProps {
   onClose: () => void;
-  onSave: (draft: ScheduleDraft & {
-    description?: string;
-    model?: string;
-    initialPromptInstruction: string;
-    initialOutputInstruction: string;
-    initialMemoryItems?: Array<{
-      subject: string;
-      status: MemoryStatus;
-      priority?: number;
-      note?: string;
-    }>;
-  }) => void;
+  onPreview: (input: CreateAutomationInput) => Promise<{
+    nextRunAt: string;
+    compiledPrompt: string;
+    scheduleLabel: string;
+  }>;
+  onSave: (input: CreateAutomationInput) => Promise<void>;
 }
 
-const initialDraft: ScheduleDraft & {
-  description?: string;
-  model?: string;
-  initialPromptInstruction: string;
-  initialOutputInstruction: string;
-  initialMemoryItems: Array<{
-    subject: string;
-    status: MemoryStatus;
-    priority?: number;
-    note?: string;
-  }>;
-} = {
-  title: "",
+const defaultOutputInstruction =
+  "사실과 해석을 구분하고, 핵심 변화·발견·권장 행동·출처·다음 실행 메모리 제안을 구조화해 주세요.";
+
+const initialDraft: CreateAutomationInput = {
+  name: "",
+  description: "",
+  scheduleKind: "weekdays",
+  weekdays: [1, 2, 3, 4, 5],
   time: "09:00",
-  recurrence: "매일 · 평일",
-  owner: "Alex",
-  description: undefined,
-  model: undefined,
+  timezone: "Asia/Seoul",
+  holidayPolicy: "run",
+  holidays: [],
+  model: "gpt-4.1-mini",
+  outputTemplate: "briefing",
   initialPromptInstruction: "",
-  initialOutputInstruction: "",
+  initialOutputInstruction: defaultOutputInstruction,
   initialMemoryItems: [],
+  activate: true,
 };
 
-const memoryStatusOptions: Array<{ value: MemoryStatus; label: string }> = [
+const memoryStatuses: Array<{ value: MemoryStatus; label: string }> = [
   { value: "tracking", label: "계속 추적" },
   { value: "important", label: "중요" },
   { value: "in_progress", label: "진행 중" },
@@ -53,285 +48,402 @@ const memoryStatusOptions: Array<{ value: MemoryStatus; label: string }> = [
   { value: "ignored", label: "제외" },
 ];
 
-export function CreateScheduleDialog({ onClose, onSave }: CreateScheduleDialogProps) {
+const weekdays = [
+  { value: 1, label: "월" },
+  { value: 2, label: "화" },
+  { value: 3, label: "수" },
+  { value: 4, label: "목" },
+  { value: 5, label: "금" },
+  { value: 6, label: "토" },
+  { value: 0, label: "일" },
+];
+
+function weekdaysForKind(kind: ScheduleKind, current: number[]) {
+  if (kind === "weekdays") return [1, 2, 3, 4, 5];
+  if (kind === "weekly") return current.length === 1 ? current : [1];
+  return [];
+}
+
+export function CreateScheduleDialog({
+  onClose,
+  onPreview,
+  onSave,
+}: CreateScheduleDialogProps) {
   const [draft, setDraft] = useState(initialDraft);
-  const [newMemorySubject, setNewMemorySubject] = useState("");
-  const [newMemoryStatus, setNewMemoryStatus] = useState<MemoryStatus>("tracking");
-  const [newMemoryPriority, setNewMemoryPriority] = useState(50);
-  const [newMemoryNote, setNewMemoryNote] = useState("");
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof onPreview>>>();
+  const [busy, setBusy] = useState<"preview" | "save">();
+  const [error, setError] = useState("");
+  const [holidayText, setHolidayText] = useState("");
 
-  const updateDraft = (field: keyof typeof draft, value: string) => {
-    setDraft((current) => ({ ...current, [field]: value }));
-  };
+  const canPreview = useMemo(() => (
+    Boolean(draft.name.trim())
+    && Boolean(draft.initialPromptInstruction.trim())
+    && Boolean(draft.initialOutputInstruction.trim())
+  ), [draft]);
 
-  const addMemoryItem = () => {
-    const subject = newMemorySubject.trim();
-    if (!subject) return;
-    setDraft((current) => ({
-      ...current,
-      initialMemoryItems: [
-        ...current.initialMemoryItems,
-        {
-          subject,
-          status: newMemoryStatus,
-          priority: newMemoryPriority,
-          note: newMemoryNote.trim() || undefined,
-        },
-      ],
-    }));
-    setNewMemorySubject("");
-    setNewMemoryNote("");
-  };
+  function update<K extends keyof CreateAutomationInput>(
+    key: K,
+    value: CreateAutomationInput[K],
+  ) {
+    setDraft((current) => ({ ...current, [key]: value }));
+    setPreview(undefined);
+    setError("");
+  }
 
-  const removeMemoryItem = (index: number) => {
-    setDraft((current) => ({
-      ...current,
-      initialMemoryItems: current.initialMemoryItems.filter((_, i) => i !== index),
-    }));
-  };
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!draft.title.trim()) return;
-    if (!draft.initialPromptInstruction.trim()) return;
-    if (!draft.initialOutputInstruction.trim()) return;
-    onSave({
+  function normalizedDraft(): CreateAutomationInput {
+    return {
       ...draft,
-      title: draft.title.trim(),
-      owner: draft.owner.trim() || "Alex",
-      description: draft.description?.trim() || undefined,
-      model: draft.model?.trim() || undefined,
+      name: draft.name.trim(),
+      description: draft.description.trim(),
+      model: draft.model.trim(),
       initialPromptInstruction: draft.initialPromptInstruction.trim(),
       initialOutputInstruction: draft.initialOutputInstruction.trim(),
+      holidays: holidayText
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean),
       initialMemoryItems: draft.initialMemoryItems.map((item) => ({
+        ...item,
         subject: item.subject.trim(),
-        status: item.status,
-        priority: item.priority,
         note: item.note?.trim() || undefined,
       })),
-    });
-  };
+    };
+  }
+
+  async function handlePreview() {
+    if (!canPreview) return;
+    setBusy("preview");
+    setError("");
+    try {
+      setPreview(await onPreview(normalizedDraft()));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "미리보기를 만들지 못했습니다.");
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!preview) return;
+    setBusy("save");
+    setError("");
+    try {
+      await onSave(normalizedDraft());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "자동화를 저장하지 못했습니다.");
+    } finally {
+      setBusy(undefined);
+    }
+  }
 
   return (
     <ModalDialog
       title="새 자동화 만들기"
-      description="반복 실행할 AI 작업의 기본 정보를 입력하세요. 프롬프트와 메모리는 생성 시 함께 저장됩니다."
+      description="저장 전에 다음 실행 시각과 실제로 모델에 전달될 프롬프트를 확인합니다."
       onClose={onClose}
-      labelledBy="create-schedule-title"
-      footer={
+      labelledBy="create-automation-title"
+      footer={(
         <>
-          <button className="secondary-button" type="button" onClick={onClose}>취소</button>
-          <button className="primary-button" type="submit" form="create-schedule-form">저장</button>
+          <button className="secondary-button" type="button" onClick={onClose} disabled={Boolean(busy)}>
+            취소
+          </button>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => void handlePreview()}
+            disabled={!canPreview || Boolean(busy)}
+            data-testid="preview-automation"
+          >
+            {busy === "preview" ? <LoaderCircle className="spin" size={14} /> : null}
+            다음 실행 미리보기
+          </button>
+          <button
+            className="primary-button"
+            type="submit"
+            form="create-automation-form"
+            disabled={!preview || Boolean(busy)}
+            data-testid="save-automation"
+          >
+            {busy === "save" ? <LoaderCircle className="spin" size={14} /> : null}
+            {draft.activate ? "활성화하고 저장" : "중지 상태로 저장"}
+          </button>
         </>
-      }
+      )}
     >
-      <form id="create-schedule-form" className="schedule-form" onSubmit={handleSubmit}>
-        <label>
-          <span>자동화 이름</span>
-          <input
-            autoFocus
-            required
-            value={draft.title}
-            onChange={(event) => updateDraft("title", event.target.value)}
-            placeholder="예: 주간 제품 리포트"
-          />
-        </label>
-
-        <label>
-          <span>설명</span>
-          <input
-            value={draft.description ?? ""}
-            onChange={(event) => updateDraft("description", event.target.value)}
-            placeholder="자동화 목적을 간단히 설명하세요 (선택)"
-          />
-        </label>
-
-        <div className="form-row">
+      <form id="create-automation-form" className="schedule-form" onSubmit={handleSubmit}>
+        <fieldset>
+          <legend>1. 이름과 목적</legend>
           <label>
-            <span>실행 시간</span>
+            <span>자동화 이름</span>
             <input
-              type="time"
+              autoFocus
               required
-              value={draft.time}
-              onChange={(event) => updateDraft("time", event.target.value)}
+              maxLength={120}
+              value={draft.name}
+              onChange={(event) => update("name", event.target.value)}
+              placeholder="예: 주간 제품 동향 리포트"
             />
           </label>
-
           <label>
-            <span>반복 주기</span>
-            <select
-              value={draft.recurrence}
-              onChange={(event) => updateDraft("recurrence", event.target.value)}
-            >
-              <option>매일 · 평일</option>
-              <option>매주 · 월요일</option>
-              <option>매주 · 금요일</option>
-            </select>
-          </label>
-        </div>
-
-        <label>
-          <span>담당자 또는 에이전트</span>
-          <input
-            required
-            value={draft.owner}
-            onChange={(event) => updateDraft("owner", event.target.value)}
-            placeholder="담당자 이름"
-          />
-        </label>
-
-        <label>
-          <span>사용 모델</span>
-          <input
-            value={draft.model ?? ""}
-            onChange={(event) => updateDraft("model", event.target.value)}
-            placeholder="gpt-5.6-sol (기본값)"
-          />
-        </label>
-
-        <fieldset>
-          <legend>기본 프롬프트 지침</legend>
-          <label style={{ display: "block", marginBottom: "8px" }}>
+            <span>작업 목적</span>
             <textarea
-              required
-              rows={4}
-              value={draft.initialPromptInstruction}
-              onChange={(event) => updateDraft("initialPromptInstruction", event.target.value)}
-              placeholder="AI에게 수행할 작업을 지시하세요. 예: 매주 월요일 오전에 제품 지표를 분석하고 요약한다."
+              rows={2}
+              maxLength={1000}
+              value={draft.description}
+              onChange={(event) => update("description", event.target.value)}
+              placeholder="반복해서 처리할 업무와 결과의 사용 목적"
             />
           </label>
         </fieldset>
 
         <fieldset>
-          <legend>출력 계약 지침</legend>
-          <label style={{ display: "block", marginBottom: "8px" }}>
+          <legend>2. 실행 일정</legend>
+          <div className="form-row">
+            <label>
+              <span>반복 규칙</span>
+              <select
+                value={draft.scheduleKind}
+                onChange={(event) => {
+                  const kind = event.target.value as ScheduleKind;
+                  setDraft((current) => ({
+                    ...current,
+                    scheduleKind: kind,
+                    weekdays: weekdaysForKind(kind, current.weekdays ?? []),
+                  }));
+                  setPreview(undefined);
+                }}
+              >
+                <option value="daily">매일</option>
+                <option value="weekdays">평일</option>
+                <option value="weekly">매주 지정 요일</option>
+                <option value="monthly_last_day">매월 말일</option>
+              </select>
+            </label>
+            <label>
+              <span>실행 시간</span>
+              <input
+                type="time"
+                required
+                value={draft.time}
+                onChange={(event) => update("time", event.target.value)}
+              />
+            </label>
+          </div>
+          {draft.scheduleKind === "weekly" ? (
+            <fieldset className="weekday-fieldset">
+              <legend>실행 요일</legend>
+              <div className="weekday-options">
+                {weekdays.map((day) => (
+                  <label key={day.value}>
+                    <input
+                      type="radio"
+                      name="weekday"
+                      checked={draft.weekdays?.[0] === day.value}
+                      onChange={() => update("weekdays", [day.value])}
+                    />
+                    <span>{day.label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
+          <div className="form-row">
+            <label>
+              <span>시간대</span>
+              <select value={draft.timezone} onChange={(event) => update("timezone", event.target.value)}>
+                <option value="Asia/Seoul">Asia/Seoul</option>
+                <option value="America/New_York">America/New_York</option>
+                <option value="Europe/London">Europe/London</option>
+                <option value="UTC">UTC</option>
+              </select>
+            </label>
+            <label>
+              <span>휴일 정책</span>
+              <select
+                value={draft.holidayPolicy}
+                onChange={(event) => update(
+                  "holidayPolicy",
+                  event.target.value as CreateAutomationInput["holidayPolicy"],
+                )}
+              >
+                <option value="run">휴일에도 실행</option>
+                <option value="skip">지정 휴일 건너뛰기</option>
+              </select>
+            </label>
+          </div>
+          {draft.holidayPolicy === "skip" ? (
+            <label>
+              <span>제외 날짜 (쉼표로 구분)</span>
+              <input
+                value={holidayText}
+                onChange={(event) => {
+                  setHolidayText(event.target.value);
+                  setPreview(undefined);
+                }}
+                placeholder="2026-01-01, 2026-12-25"
+              />
+            </label>
+          ) : null}
+        </fieldset>
+
+        <fieldset>
+          <legend>3. 프롬프트와 결과 형식</legend>
+          <label>
+            <span>기본 프롬프트</span>
+            <textarea
+              required
+              rows={5}
+              maxLength={20000}
+              value={draft.initialPromptInstruction}
+              onChange={(event) => update("initialPromptInstruction", event.target.value)}
+              placeholder="AI가 매 실행에서 수행할 작업을 구체적으로 작성하세요."
+            />
+          </label>
+          <label>
+            <span>출력 지침</span>
             <textarea
               required
               rows={3}
+              maxLength={8000}
               value={draft.initialOutputInstruction}
-              onChange={(event) => updateDraft("initialOutputInstruction", event.target.value)}
-              placeholder="AI가 반환할 JSON 구조를 지시하세요. 예: headline, executiveSummary, changes, findings, actionItems, sources, nextRunSuggestions, detail을 JSON으로 반환한다."
+              onChange={(event) => update("initialOutputInstruction", event.target.value)}
             />
           </label>
+          <div className="form-row">
+            <label>
+              <span>결과 템플릿</span>
+              <select
+                value={draft.outputTemplate}
+                onChange={(event) => update(
+                  "outputTemplate",
+                  event.target.value as CreateAutomationInput["outputTemplate"],
+                )}
+              >
+                <option value="briefing">브리핑</option>
+                <option value="report">리포트</option>
+                <option value="checklist">체크리스트</option>
+              </select>
+            </label>
+            <label>
+              <span>모델</span>
+              <input required value={draft.model} onChange={(event) => update("model", event.target.value)} />
+            </label>
+          </div>
         </fieldset>
 
         <fieldset>
-          <legend>초기 추적 대상 (선택)</legend>
-          {draft.initialMemoryItems.map((item, index) => (
-            <div key={index} className="memory-item-row">
-              <div style={{ display: "flex", gap: "8px", alignItems: "center", flex: 1 }}>
+          <legend>4. 초기 메모리</legend>
+          <p className="field-help">다음 실행에도 유지할 추적 대상만 등록하세요.</p>
+          <div className="memory-editor-list">
+            {draft.initialMemoryItems.map((item, index) => (
+              <div className="memory-editor-row" key={index}>
                 <input
-                  type="text"
+                  required
+                  aria-label={`메모리 ${index + 1} 주제`}
                   value={item.subject}
-                  onChange={(event) => {
-                    setDraft((current) => ({
-                      ...current,
-                      initialMemoryItems: current.initialMemoryItems.map((m, i) =>
-                        i === index ? { ...m, subject: event.target.value } : m
-                      ),
-                    }));
-                  }}
+                  onChange={(event) => update(
+                    "initialMemoryItems",
+                    draft.initialMemoryItems.map((current, itemIndex) => (
+                      itemIndex === index ? { ...current, subject: event.target.value } : current
+                    )),
+                  )}
                   placeholder="추적 주제"
-                  style={{ flex: 2, minWidth: 0 }}
                 />
                 <select
+                  aria-label={`메모리 ${index + 1} 상태`}
                   value={item.status}
-                  onChange={(event) => {
-                    setDraft((current) => ({
-                      ...current,
-                      initialMemoryItems: current.initialMemoryItems.map((m, i) =>
-                        i === index ? { ...m, status: event.target.value as MemoryStatus } : m
-                      ),
-                    }));
-                  }}
-                  style={{ flex: 1 }}
+                  onChange={(event) => update(
+                    "initialMemoryItems",
+                    draft.initialMemoryItems.map((current, itemIndex) => (
+                      itemIndex === index
+                        ? { ...current, status: event.target.value as MemoryStatus }
+                        : current
+                    )),
+                  )}
                 >
-                  {memoryStatusOptions.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
+                  {memoryStatuses.map((status) => (
+                    <option value={status.value} key={status.value}>{status.label}</option>
                   ))}
                 </select>
                 <input
+                  aria-label={`메모리 ${index + 1} 우선순위`}
                   type="number"
                   min={0}
                   max={100}
                   value={item.priority}
-                  onChange={(event) => {
-                    setDraft((current) => ({
-                      ...current,
-                      initialMemoryItems: current.initialMemoryItems.map((m, i) =>
-                        i === index ? { ...m, priority: Math.max(0, Math.min(100, parseInt(event.target.value) || 50)) } : m
-                      ),
-                    }));
-                  }}
-                  style={{ width: "60px" }}
+                  onChange={(event) => update(
+                    "initialMemoryItems",
+                    draft.initialMemoryItems.map((current, itemIndex) => (
+                      itemIndex === index
+                        ? { ...current, priority: Number(event.target.value) }
+                        : current
+                    )),
+                  )}
                 />
                 <input
-                  type="text"
+                  aria-label={`메모리 ${index + 1} 메모`}
                   value={item.note ?? ""}
-                  onChange={(event) => {
-                    setDraft((current) => ({
-                      ...current,
-                      initialMemoryItems: current.initialMemoryItems.map((m, i) =>
-                        i === index ? { ...m, note: event.target.value } : m
-                      ),
-                    }));
-                  }}
-                  placeholder="메모 (선택)"
-                  style={{ flex: 2, minWidth: 0 }}
+                  onChange={(event) => update(
+                    "initialMemoryItems",
+                    draft.initialMemoryItems.map((current, itemIndex) => (
+                      itemIndex === index ? { ...current, note: event.target.value } : current
+                    )),
+                  )}
+                  placeholder="사용자 메모"
                 />
                 <button
+                  className="icon-button"
                   type="button"
-                  className="secondary-button"
-                  onClick={() => removeMemoryItem(index)}
-                  aria-label="초기 메모리 항목 제거"
+                  aria-label={`${item.subject || `메모리 ${index + 1}`} 제거`}
+                  onClick={() => update(
+                    "initialMemoryItems",
+                    draft.initialMemoryItems.filter((_, itemIndex) => itemIndex !== index),
+                  )}
                 >
-                  ✕
+                  <Trash2 size={16} />
                 </button>
               </div>
-            </div>
-          ))}
-          <div className="memory-item-add-row" style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
-            <input
-              type="text"
-              value={newMemorySubject}
-              onChange={(event) => setNewMemorySubject(event.target.value)}
-              placeholder="새 추적 주제"
-              onKeyDown={(event) => event.key === "Enter" && addMemoryItem()}
-              style={{ flex: 2, minWidth: 0 }}
-            />
-            <select
-              value={newMemoryStatus}
-              onChange={(event) => setNewMemoryStatus(event.target.value as MemoryStatus)}
-              style={{ flex: 1 }}
-            >
-              {memoryStatusOptions.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={newMemoryPriority}
-              onChange={(event) => setNewMemoryPriority(Math.max(0, Math.min(100, parseInt(event.target.value) || 50)))}
-              style={{ width: "60px" }}
-            />
-            <input
-              type="text"
-              value={newMemoryNote}
-              onChange={(event) => setNewMemoryNote(event.target.value)}
-              placeholder="메모"
-              style={{ flex: 2, minWidth: 0 }}
-            />
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={addMemoryItem}
-            >
-              + 추가
-            </button>
+            ))}
           </div>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => update("initialMemoryItems", [
+              ...draft.initialMemoryItems,
+              { subject: "", status: "tracking", priority: 50 },
+            ])}
+          >
+            <Plus size={14} /> 추적 대상 추가
+          </button>
         </fieldset>
+
+        <label className="activation-check">
+          <input
+            type="checkbox"
+            checked={draft.activate}
+            onChange={(event) => update("activate", event.target.checked)}
+          />
+          <span>저장 후 자동화를 즉시 활성화합니다.</span>
+        </label>
+
+        {preview ? (
+          <section className="automation-preview" aria-live="polite" data-testid="automation-preview">
+            <div>
+              <strong>다음 실행</strong>
+              <span>
+                {new Date(preview.nextRunAt).toLocaleString("ko-KR", {
+                  timeZone: draft.timezone,
+                })} · {preview.scheduleLabel}
+              </span>
+            </div>
+            <details>
+              <summary>최종 컴파일 프롬프트 확인</summary>
+              <pre>{preview.compiledPrompt}</pre>
+            </details>
+          </section>
+        ) : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
       </form>
     </ModalDialog>
   );

@@ -1,12 +1,22 @@
-import { Check, Play } from "lucide-react";
-import { statusLabels } from "@/data/mockSchedules";
+import { Check, Pause, Play } from "lucide-react";
 import type { ScheduleItem, ScheduleStatus } from "@/types/schedule";
+
+const statusLabels: Record<ScheduleStatus, string> = {
+  running: "진행 중",
+  scheduled: "예정",
+  completed: "완료",
+  paused: "중지",
+  failed: "실패",
+  review_required: "검토 필요",
+};
 
 interface TodaySchedulePanelProps {
   schedules: ScheduleItem[];
   selectedId: string;
   onSelect: (scheduleId: string) => void;
   hasSearchQuery: boolean;
+  statusFilter: ScheduleStatus | "all";
+  onStatusFilterChange: (status: ScheduleStatus | "all") => void;
 }
 
 interface ScheduleGroupProps {
@@ -18,7 +28,8 @@ interface ScheduleGroupProps {
 
 const groupOrder: Array<{ title: string; statuses: ScheduleStatus[] }> = [
   { title: "지금 실행 중", statuses: ["running"] },
-  { title: "오늘 예정", statuses: ["scheduled", "failed", "review_required"] },
+  { title: "실행 예정", statuses: ["scheduled", "failed", "review_required"] },
+  { title: "중지됨", statuses: ["paused"] },
   { title: "완료됨", statuses: ["completed"] },
 ];
 
@@ -43,6 +54,7 @@ function ScheduleListItem({
         <span className="timeline-node" aria-hidden="true">
           {schedule.status === "running" ? <Play size={11} fill="currentColor" /> : null}
           {schedule.status === "completed" ? <Check size={13} /> : null}
+          {schedule.status === "paused" ? <Pause size={11} /> : null}
         </span>
         <time className="schedule-time" dateTime={`${schedule.date}T${schedule.time}`}>
           {schedule.time}
@@ -84,12 +96,34 @@ export function TodaySchedulePanel({
   selectedId,
   onSelect,
   hasSearchQuery,
+  statusFilter,
+  onStatusFilterChange,
 }: TodaySchedulePanelProps) {
   return (
     <aside className="panel today-panel" aria-labelledby="today-schedule-title">
       <div className="panel-titlebar">
-        <h2 id="today-schedule-title">오늘의 실행 일정</h2>
-        <span>{schedules.length}건</span>
+        <h2 id="today-schedule-title">자동화 일정</h2>
+        <div className="schedule-list-tools">
+          <label>
+            <span className="sr-only">상태 필터</span>
+            <select
+              aria-label="자동화 상태 필터"
+              value={statusFilter}
+              onChange={(event) => onStatusFilterChange(
+                event.target.value as ScheduleStatus | "all",
+              )}
+            >
+              <option value="all">전체 상태</option>
+              <option value="running">진행 중</option>
+              <option value="scheduled">예정</option>
+              <option value="completed">완료</option>
+              <option value="paused">중지</option>
+              <option value="failed">실패</option>
+              <option value="review_required">검토 필요</option>
+            </select>
+          </label>
+          <span>{schedules.length}건</span>
+        </div>
       </div>
       <div className="today-panel-content">
         {schedules.length ? (
@@ -104,8 +138,8 @@ export function TodaySchedulePanel({
           ))
         ) : (
           <div className="empty-state">
-            <p>{hasSearchQuery ? "검색 결과가 없습니다." : "오늘 실행할 일정이 없습니다."}</p>
-            <span>{hasSearchQuery ? "다른 일정 이름으로 검색해 보세요." : "새 일정을 만들어 시작하세요."}</span>
+            <p>{hasSearchQuery ? "검색 결과가 없습니다." : "등록된 자동화가 없습니다."}</p>
+            <span>{hasSearchQuery ? "다른 이름이나 담당자로 검색해 보세요." : "새 자동화를 만들어 시작하세요."}</span>
           </div>
         )}
       </div>

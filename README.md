@@ -1,68 +1,55 @@
-# Schedio Core MVP — 첫 번째 구현 단위
+# Schedio Core MVP
 
-Schedio는 실행 결과를 구조화해 보여주고, 사용자의 상태·메모 변경을 다음 프롬프트와 메모리에 반영하는 AI 자동화 서비스입니다. 현재 구현은 `SCHEDIO_CORE_DESIGN.md`의 첫 번째 세로 흐름인 **수동 실행 → 구조화 결과 → 메모리 변경 → 영향 미리보기 → 변경된 메모리로 재실행**에 집중합니다.
+Schedio는 일정에 맞춰 프롬프트와 현재 메모리를 함께 실행하고, 모델 결과를 읽기 쉬운 구조로 보여준 뒤, 사용자가 승인한 상태·메모 변경을 다음 실행에 반영하는 AI 자동화 서비스입니다.
 
-## 실행 방법
+## 구현 범위
+
+- 반복 규칙·시간대·휴일 정책을 포함한 자동화 생성, 수정, 일시 중지, 보관, 내보내기, 영구 삭제
+- 생성 전 다음 실행 시각과 최종 컴파일 프롬프트 미리보기
+- 불변 PromptVersion, 추가 전용 MemoryEvent, MemorySnapshot 버전과 복원
+- 수동·예약·재시도가 공유하는 D1 영속 실행 큐와 worker 처리 경로
+- 예약 중복 방지, lease, 타임아웃, 취소, 지수 백오프, 고아 실행 정리
+- OpenAI Responses API strict JSON 결과 계약과 명시적 로컬 시뮬레이터
+- 원본 크기 임계치에 따른 D1/R2 저장, 구조화 복구 상태와 `review_required`
+- 결과 중심 대시보드, 상태·메모 변경 영향 미리보기와 사용자 승인
+- 실행 이력, 오류 복구, 확인 필요 작업, 운영 지표와 준비 상태 API
+- 소유권 검사, 공통 오류 계약, 비밀 마스킹, 요청 크기·실행량 제한
+- 데이터 보존, 전체 JSON 내보내기, 백업·복구 및 마이그레이션 절차
+
+결제, 실제 외부 데이터 커넥터, Google Drive OAuth 등 설계 문서 밖의 기능은 포함하지 않습니다.
+
+## 로컬 실행
 
 Node.js 22.13 이상이 필요합니다.
 
 ```bash
 npm install
-npm run dev
+npm run build
+npm run db:migrate:local
+npx wrangler dev --local --port 3000 --config dist/server/wrangler.json --var SCHEDIO_SIMULATOR_MODE:enabled
 ```
 
-개발 서버가 시작되면 `http://localhost:3000`에서 확인할 수 있습니다. D1 바인딩이 없는 일반 개발 서버에서는 초기 데이터와 결정론적 시뮬레이터를 폴백으로 사용합니다.
+`http://127.0.0.1:3000`에서 확인할 수 있습니다. 시뮬레이터는 위와 같이 명시적으로 켠 로컬 검증에서만 동작하며 실행 이력의 공급자가 `simulator`로 기록됩니다. 실제 모델 성공으로 위장하거나 자격 증명 누락 시 자동으로 폴백하지 않습니다.
 
-### D1 영속 모드로 로컬 실행
+실제 모델을 검증하려면 Worker 런타임에 `OPENAI_API_KEY`를 비밀 값으로 주입하고 `SCHEDIO_SIMULATOR_MODE`를 제거합니다. 선택적으로 `OPENAI_MODEL`, `SCHEDIO_INTERNAL_SECRET`, `SCHEDIO_NOTIFICATION_WEBHOOK_URL`을 설정할 수 있습니다.
 
-```bash
-npm run build
-npx wrangler d1 execute site-creator-d1 --local --file=drizzle/0000_wakeful_ma_gnuci.sql --config dist/server/wrangler.json
-npx wrangler d1 execute site-creator-d1 --local --file=drizzle/0001_loose_khan.sql --config dist/server/wrangler.json
-npx wrangler dev --local --port 3000 --config dist/server/wrangler.json
-```
-
-빌드가 새 `dist` 디렉터리를 만들면 로컬 D1 상태도 새로 만들어지므로 위 마이그레이션을 다시 적용해야 합니다.
-
-### 실제 OpenAI 모델 연결
-
-서버 런타임에 `OPENAI_API_KEY`를 비밀 값으로 주입하면 Model Gateway가 OpenAI Responses API를 호출합니다. `OPENAI_MODEL`은 선택 사항이며 기본 모델은 자동화에 저장된 `gpt-5.6-sol`입니다. 비밀 값은 저장소에 커밋하지 마세요. 키가 없으면 동일한 구조화 계약을 따르는 `schedio-deterministic-v1` 시뮬레이터가 사용되고, 실행 이력에 공급자가 명시됩니다.
-
-## 검증 명령
+## 검증
 
 ```bash
-npm run typecheck
-npm run lint
-npm run build
 npm test
+npm run test:security
 ```
 
-## 구현 범위
+`npm test`는 TypeScript, ESLint, 단위 테스트, 프로덕션 빌드, 로컬 D1/R2 통합 테스트, 데스크톱·모바일 Playwright E2E와 axe 접근성 검사를 순서대로 실행합니다. 실제 모델·원격 스테이징 출시는 별도 자격 증명과 환경에서 [OPERATIONS.md](./OPERATIONS.md)의 출시 리허설을 수행해야 합니다.
 
-- 검색어에 따른 오늘 일정 필터링
-- 상태별 일정 그룹과 타임라인
-- 결론, 변경점, 주요 발견, 추천 행동, 메모리 제안, 출처 순서의 결과 문서
-- 결과 항목 상태·메모 변경 전 다음 프롬프트 영향 미리보기
-- `UserUpdate`, `MemoryEvent`, `MemorySnapshot` D1 영속화
-- 메모리·프롬프트 버전 이력과 과거 메모리 스냅샷 복원
-- Prompt Compiler와 실행별 Prompt·Memory 버전 고정
-- OpenAI Responses API 구조화 출력 Model Gateway와 런타임 스키마 검증
-- 원본 응답과 구조화 `ResultArtifact` 보존
-- 모델 호출 실패 기록과 구조화 실패의 `review_required` 복구 결과
-- 일정 목록·보조 주간 캘린더의 양방향 선택 동기화
-- 새 자동화 모달과 기존 확인 필요 작업 액션
-- 키보드 포커스, 모달 포커스 트랩, Escape 닫기
-- 데스크톱 2열, 태블릿 가로 스크롤, 모바일 1열 반응형 레이아웃
+## 주요 경로
 
-## 데이터 구조
-
-핵심 도메인 타입은 `types/automation.ts`, D1 스키마는 `db/schema.ts`, 영속 실행 흐름은 `lib/server/workspaceRepository.ts`에 있습니다. `/api/workspace`, `/api/memory-events`, `/api/runs`, `/api/automations/:id/memory/restore`가 첫 구현 단위의 API 경계입니다.
-
-## 아직 구현하지 않은 범위
-
-- 예약 실행 디스패처, 작업 큐, 재시도 정책과 실제 알림
-- 자동화 생성 폼의 기본 프롬프트·초기 메모리 입력 및 D1 저장
-- 프롬프트 새 버전 생성·복원 UI
-- 실제 검색/외부 데이터 수집 커넥터
-- 인증, 멀티테넌시, 결제, 실제 Google Drive OAuth
-- `OPENAI_API_KEY`가 필요한 실제 모델 호출의 배포 환경 검증
+- 제품·완료 기준: `SCHEDIO_CORE_DESIGN.md`
+- 운영·복구 런북: `OPERATIONS.md`
+- 도메인 타입: `types/automation.ts`
+- D1 스키마와 마이그레이션: `db/schema.ts`, `drizzle/`
+- 실행 파이프라인: `lib/server/executionService.ts`
+- 데이터·명령 저장소: `lib/server/schedioRepository.ts`
+- 모델 게이트웨이: `lib/server/modelGateway.ts`
+- UI API 계층: `lib/client/schedioApi.ts`
+- 핵심 E2E: `tests/e2e/dashboard.spec.ts`

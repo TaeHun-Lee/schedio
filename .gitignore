@@ -12,6 +12,10 @@
 
 # testing
 /coverage
+/playwright-report/
+/test-results/
+/tests/.tmp/
+/tests/.wrangler/
 
 # next.js
 /.next/
@@ -37,6 +41,7 @@ yarn-error.log*
 # typescript
 next-env.d.ts
 *.tsbuildinfo
+/.*.log
 /dist/
 /.wrangler/
 /outputs/

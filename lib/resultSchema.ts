@@ -1,4 +1,7 @@
-import type { StructuredResult } from "@/types/automation";
+import type {
+  NormalizationStatus,
+  StructuredResult,
+} from "@/types/automation";
 
 const memoryStatuses = [
   "tracking",
@@ -9,15 +12,43 @@ const memoryStatuses = [
   "ignored",
 ] as const;
 
+const resultItemKeys = [
+  "id",
+  "subject",
+  "title",
+  "summary",
+  "tone",
+  "memoryStatus",
+] as const;
+const actionItemKeys = ["id", "title", "description", "priority"] as const;
+const sourceItemKeys = ["id", "publisher", "title", "publishedAt", "url"] as const;
+const suggestionKeys = [
+  "id",
+  "subject",
+  "recommendedStatus",
+  "rationale",
+] as const;
+const resultKeys = [
+  "headline",
+  "executiveSummary",
+  "changes",
+  "findings",
+  "actionItems",
+  "sources",
+  "nextRunSuggestions",
+  "detail",
+] as const;
+
+const nonEmptyStringSchema = { type: "string", minLength: 1 } as const;
 const resultItemSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "subject", "title", "summary", "tone", "memoryStatus"],
+  required: resultItemKeys,
   properties: {
-    id: { type: "string" },
-    subject: { type: "string" },
-    title: { type: "string" },
-    summary: { type: "string" },
+    id: nonEmptyStringSchema,
+    subject: nonEmptyStringSchema,
+    title: nonEmptyStringSchema,
+    summary: nonEmptyStringSchema,
     tone: { type: "string", enum: ["neutral", "positive", "warning"] },
     memoryStatus: { type: "string", enum: memoryStatuses },
   },
@@ -26,19 +57,10 @@ const resultItemSchema = {
 export const structuredResultJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: [
-    "headline",
-    "executiveSummary",
-    "changes",
-    "findings",
-    "actionItems",
-    "sources",
-    "nextRunSuggestions",
-    "detail",
-  ],
+  required: resultKeys,
   properties: {
-    headline: { type: "string" },
-    executiveSummary: { type: "string" },
+    headline: nonEmptyStringSchema,
+    executiveSummary: nonEmptyStringSchema,
     changes: { type: "array", items: resultItemSchema },
     findings: { type: "array", items: resultItemSchema },
     actionItems: {
@@ -46,11 +68,11 @@ export const structuredResultJsonSchema = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "title", "description", "priority"],
+        required: actionItemKeys,
         properties: {
-          id: { type: "string" },
-          title: { type: "string" },
-          description: { type: "string" },
+          id: nonEmptyStringSchema,
+          title: nonEmptyStringSchema,
+          description: nonEmptyStringSchema,
           priority: { type: "string", enum: ["high", "medium", "low"] },
         },
       },
@@ -60,12 +82,13 @@ export const structuredResultJsonSchema = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "publisher", "title", "publishedAt"],
+        required: sourceItemKeys,
         properties: {
-          id: { type: "string" },
-          publisher: { type: "string" },
-          title: { type: "string" },
-          publishedAt: { type: "string" },
+          id: nonEmptyStringSchema,
+          publisher: nonEmptyStringSchema,
+          title: nonEmptyStringSchema,
+          publishedAt: nonEmptyStringSchema,
+          url: nonEmptyStringSchema,
         },
       },
     },
@@ -74,16 +97,16 @@ export const structuredResultJsonSchema = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "subject", "recommendedStatus", "rationale"],
+        required: suggestionKeys,
         properties: {
-          id: { type: "string" },
-          subject: { type: "string" },
+          id: nonEmptyStringSchema,
+          subject: nonEmptyStringSchema,
           recommendedStatus: { type: "string", enum: memoryStatuses },
-          rationale: { type: "string" },
+          rationale: nonEmptyStringSchema,
         },
       },
     },
-    detail: { type: "string" },
+    detail: nonEmptyStringSchema,
   },
 } as const;
 
@@ -91,47 +114,90 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isString(value: unknown): value is string {
-  return typeof value === "string";
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
-function isEnum<T extends readonly string[]>(value: unknown, values: T): value is T[number] {
-  return isString(value) && values.includes(value as T[number]);
+function isEnum<T extends readonly string[]>(
+  value: unknown,
+  values: T,
+): value is T[number] {
+  return typeof value === "string" && values.includes(value as T[number]);
+}
+
+function hasOnlyKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+) {
+  return Object.keys(value).every((key) => keys.includes(key));
 }
 
 function isResultItem(value: unknown) {
-  if (!isRecord(value)) return false;
-  return ["id", "subject", "title", "summary"].every((key) => isString(value[key]))
+  if (!isRecord(value) || !hasOnlyKeys(value, resultItemKeys)) return false;
+  return ["id", "subject", "title", "summary"].every(
+    (key) => isNonEmptyString(value[key]),
+  )
     && isEnum(value.tone, ["neutral", "positive", "warning"] as const)
     && isEnum(value.memoryStatus, memoryStatuses);
 }
 
 export function isStructuredResult(value: unknown): value is StructuredResult {
-  if (!isRecord(value)) return false;
-  if (!isString(value.headline) || !isString(value.executiveSummary) || !isString(value.detail)) return false;
+  if (!isRecord(value) || !hasOnlyKeys(value, resultKeys)) return false;
+  if (
+    !isNonEmptyString(value.headline)
+    || !isNonEmptyString(value.executiveSummary)
+    || !isNonEmptyString(value.detail)
+  ) return false;
   if (!Array.isArray(value.changes) || !value.changes.every(isResultItem)) return false;
   if (!Array.isArray(value.findings) || !value.findings.every(isResultItem)) return false;
   if (!Array.isArray(value.actionItems) || !value.actionItems.every((item) => (
     isRecord(item)
-    && isString(item.id)
-    && isString(item.title)
-    && isString(item.description)
+    && hasOnlyKeys(item, actionItemKeys)
+    && isNonEmptyString(item.id)
+    && isNonEmptyString(item.title)
+    && isNonEmptyString(item.description)
     && isEnum(item.priority, ["high", "medium", "low"] as const)
   ))) return false;
   if (!Array.isArray(value.sources) || !value.sources.every((source) => (
     isRecord(source)
-    && isString(source.id)
-    && isString(source.publisher)
-    && isString(source.title)
-    && isString(source.publishedAt)
+    && hasOnlyKeys(source, sourceItemKeys)
+    && isNonEmptyString(source.id)
+    && isNonEmptyString(source.publisher)
+    && isNonEmptyString(source.title)
+    && isNonEmptyString(source.publishedAt)
+    && isNonEmptyString(source.url)
   ))) return false;
-  return Array.isArray(value.nextRunSuggestions) && value.nextRunSuggestions.every((suggestion) => (
-    isRecord(suggestion)
-    && isString(suggestion.id)
-    && isString(suggestion.subject)
-    && isEnum(suggestion.recommendedStatus, memoryStatuses)
-    && isString(suggestion.rationale)
-  ));
+  return Array.isArray(value.nextRunSuggestions)
+    && value.nextRunSuggestions.every((suggestion) => (
+      isRecord(suggestion)
+      && hasOnlyKeys(suggestion, suggestionKeys)
+      && isNonEmptyString(suggestion.id)
+      && isNonEmptyString(suggestion.subject)
+      && isEnum(suggestion.recommendedStatus, memoryStatuses)
+      && isNonEmptyString(suggestion.rationale)
+    ));
+}
+
+export function parseStructuredResult(rawOutput: string): {
+  value?: StructuredResult;
+  normalizationStatus: NormalizationStatus;
+} {
+  const trimmed = rawOutput.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidate = fenced?.[1] ?? trimmed;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    return { normalizationStatus: "review_required" };
+  }
+  if (!isStructuredResult(parsed)) {
+    return { normalizationStatus: "review_required" };
+  }
+  return {
+    value: parsed,
+    normalizationStatus: fenced ? "repaired" : "strict",
+  };
 }
 
 export function createReviewRequiredResult(rawOutput: string): StructuredResult {

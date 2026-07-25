@@ -1,8 +1,16 @@
 "use client";
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { statusLabels } from "@/data/mockSchedules";
-import type { ScheduleItem } from "@/types/schedule";
+import type { ScheduleItem, ScheduleStatus } from "@/types/schedule";
+
+const statusLabels: Record<ScheduleStatus, string> = {
+  running: "진행 중",
+  scheduled: "예정",
+  completed: "완료",
+  paused: "중지",
+  failed: "실패",
+  review_required: "검토 필요",
+};
 
 interface WeeklyExecutionCalendarProps {
   schedules: ScheduleItem[];
@@ -12,7 +20,7 @@ interface WeeklyExecutionCalendarProps {
   onSelect: (scheduleId: string) => void;
 }
 
-const calendarHours = Array.from({ length: 12 }, (_, index) => index + 8);
+const calendarHours = Array.from({ length: 24 }, (_, index) => index);
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const hourHeight = 39;
 
@@ -42,7 +50,7 @@ function formatPeriod(start: Date, end: Date) {
 
 function eventTop(time: string) {
   const [hour, minute] = time.split(":").map(Number);
-  return Math.max(0, (hour - 8 + minute / 60) * hourHeight);
+  return Math.max(0, (hour + minute / 60) * hourHeight);
 }
 
 function CalendarToolbar({
@@ -111,17 +119,17 @@ function CalendarGrid({
   selectedId: string;
   onSelect: (scheduleId: string) => void;
 }) {
+  const todayKey = toDateKey(new Date());
   return (
     <div className="calendar-scroll" tabIndex={0} aria-label="주간 캘린더, 가로 스크롤 가능">
-      <div className="calendar-grid" role="grid" aria-label="2025년 5월 주간 실행 일정">
-        <div className="calendar-grid-header" role="row">
-          <div className="time-heading" role="columnheader">시간</div>
+      <div className="calendar-grid" role="region" aria-label="주간 실행 일정">
+        <div className="calendar-grid-header">
+          <div className="time-heading">시간</div>
           {days.map((day) => {
             const key = toDateKey(day);
             return (
               <div
-                className={`day-heading ${key === "2025-05-20" ? "today" : ""}`}
-                role="columnheader"
+                className={`day-heading ${key === todayKey ? "today" : ""}`}
                 key={key}
               >
                 {formatDay(day)}
@@ -140,31 +148,17 @@ function CalendarGrid({
           {days.map((day) => {
             const key = toDateKey(day);
             const daySchedules = schedules.filter((schedule) => schedule.date === key);
-            const showRecurringMarkers = daySchedules.length === 0 && day.getDay() !== 0;
-
             return (
               <div
-                className={`calendar-day-column ${key === "2025-05-20" ? "today" : ""}`}
-                role="gridcell"
-                aria-label={formatDay(day)}
+                className={`calendar-day-column ${key === todayKey ? "today" : ""}`}
                 key={key}
               >
                 {calendarHours.map((hour) => (
                   <span className="calendar-hour-line" aria-hidden="true" key={hour} />
                 ))}
-                {showRecurringMarkers
-                  ? ["09:00", "12:00", "15:00", "18:30"].map((time) => (
-                      <span
-                        className="recurring-marker"
-                        style={{ top: `${eventTop(time) + 10}px` }}
-                        aria-hidden="true"
-                        key={time}
-                      />
-                    ))
-                  : null}
                 {daySchedules.map((schedule) => (
                   <CalendarEvent
-                    key={schedule.id}
+                    key={`${schedule.id}-${schedule.date}-${schedule.time}`}
                     schedule={schedule}
                     selected={schedule.id === selectedId}
                     onSelect={onSelect}

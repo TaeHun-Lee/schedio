@@ -1,51 +1,54 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { generateMockStructuredResult } from "../lib/mockModelGateway.ts";
 import {
   createReviewRequiredResult,
   isStructuredResult,
+  parseStructuredResult,
   structuredResultJsonSchema,
 } from "../lib/resultSchema.ts";
-import type { MemoryItem } from "../types/automation.ts";
+import { structuredResultFixture } from "./fixtures.ts";
 
-const memoryItems: MemoryItem[] = [
-  {
-    id: "memory-agent",
-    automationId: "morning-briefing",
-    subject: "기업용 AI 에이전트",
-    status: "tracking",
-    priority: 60,
-    updatedBy: "user",
-    updatedAt: "2025-05-20T00:00:00.000Z",
-  },
-  {
-    id: "memory-regulation",
-    automationId: "morning-briefing",
-    subject: "생성형 AI 규제",
-    status: "tracking",
-    priority: 50,
-    updatedBy: "user",
-    updatedAt: "2025-05-20T00:00:00.000Z",
-  },
-];
-
-test("accepts the deterministic gateway result and rejects incomplete output", () => {
-  const valid = generateMockStructuredResult(memoryItems, 8);
-
-  assert.equal(isStructuredResult(valid), true);
-  assert.equal(isStructuredResult({ headline: "필드 누락" }), false);
+test("strict 결과는 그대로 승인하고 추가 필드와 빈 필드를 거부한다", () => {
+  assert.equal(isStructuredResult(structuredResultFixture), true);
+  assert.equal(isStructuredResult({
+    ...structuredResultFixture,
+    unexpected: true,
+  }), false);
+  assert.equal(isStructuredResult({
+    ...structuredResultFixture,
+    headline: " ",
+  }), false);
 });
 
-test("review recovery preserves a useful structured contract", () => {
-  const recovered = createReviewRequiredResult("not-json");
+test("코드 펜스 하나만 제한적으로 복구하고 그 외 손상은 검토 대상으로 둔다", () => {
+  const strict = parseStructuredResult(JSON.stringify(structuredResultFixture));
+  const repaired = parseStructuredResult(
+    `\`\`\`json\n${JSON.stringify(structuredResultFixture)}\n\`\`\``,
+  );
+  const invalid = parseStructuredResult(`prefix ${JSON.stringify(structuredResultFixture)}`);
 
-  assert.equal(isStructuredResult(recovered), true);
-  assert.match(recovered.executiveSummary, /검토/);
-  assert.equal(recovered.actionItems[0]?.priority, "high");
+  assert.equal(strict.normalizationStatus, "strict");
+  assert.equal(repaired.normalizationStatus, "repaired");
+  assert.deepEqual(repaired.value, structuredResultFixture);
+  assert.equal(invalid.normalizationStatus, "review_required");
+  assert.equal(invalid.value, undefined);
 });
 
-test("OpenAI schema is strict at the root and result item levels", () => {
+test("검토 필요 대체 결과도 안전한 제한 블록 계약을 지킨다", () => {
+  const review = createReviewRequiredResult("not-json");
+  assert.equal(isStructuredResult(review), true);
+  assert.match(review.executiveSummary, /검토/);
+  assert.equal(review.actionItems[0]?.priority, "high");
+});
+
+test("OpenAI JSON Schema는 루트와 중첩 항목에서 strict다", () => {
   assert.equal(structuredResultJsonSchema.additionalProperties, false);
-  assert.equal(structuredResultJsonSchema.properties.changes.items.additionalProperties, false);
+  assert.equal(
+    structuredResultJsonSchema.properties.changes.items.additionalProperties,
+    false,
+  );
   assert.ok(structuredResultJsonSchema.required.includes("nextRunSuggestions"));
+  assert.ok(
+    structuredResultJsonSchema.properties.sources.items.required.includes("url"),
+  );
 });

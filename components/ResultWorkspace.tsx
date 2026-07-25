@@ -27,6 +27,7 @@ import type {
   PendingMemoryUpdate,
   PromptVersion,
   ResultItem,
+  RunStatus,
 } from "@/types/automation";
 import type { ScheduleItem } from "@/types/schedule";
 
@@ -38,6 +39,15 @@ const updateActions: Array<{ status: MemoryStatus; label: string }> = [
   { status: "resolved", label: "완료" },
   { status: "ignored", label: "제외" },
 ];
+
+const runStatusLabels: Record<RunStatus, string> = {
+  queued: "대기 중",
+  running: "실행 중",
+  succeeded: "완료",
+  failed: "실패",
+  review_required: "검토 필요",
+  canceled: "취소됨",
+};
 
 function formatDuration(durationMs?: number) {
   if (durationMs === undefined) return "--:--";
@@ -69,7 +79,7 @@ function ResultItemCard({
         </span>
       </div>
       <p>{item.summary}</p>
-      <div className="result-item-actions" aria-label={`${item.subject} 상태 업데이트`}>
+      <div className="result-item-actions" aria-label={`${item.subject} 다음 실행 상태 변경`}>
         {updateActions.map((action) => (
           <button
             type="button"
@@ -123,7 +133,7 @@ function PendingUpdatePanel({
         />
       </label>
       <div className="prompt-impact">
-        <span>다음 프롬프트 반영</span>
+        <span>다음 프롬프트 영향</span>
         <p>{update.promptImpact}</p>
       </div>
       <div className="memory-update-actions">
@@ -180,17 +190,18 @@ function MemoryContext({
               </div>
             </div>
           ))}
+          {!visibleItems.length ? <small>활성 메모리가 없습니다.</small> : null}
         </div>
         <details className="prompt-preview-details">
           <summary>
-            다음 프롬프트 미리보기
+            다음 실행 프롬프트 미리보기
             <ChevronRight size={15} aria-hidden="true" />
           </summary>
           <pre data-testid="compiled-prompt">{promptPreview}</pre>
         </details>
         <details className="prompt-preview-details version-history-details">
           <summary>
-            메모리 버전·변경 이력
+            메모리 버전과 변경 이력
             <ChevronRight size={15} aria-hidden="true" />
           </summary>
           <div className="version-history-list" data-testid="memory-version-history">
@@ -198,7 +209,10 @@ function MemoryContext({
               <div className="version-history-row" key={snapshot.id}>
                 <div>
                   <strong>Memory v{snapshot.version}</strong>
-                  <span>{snapshot.items.filter((item) => item.status !== "ignored").length}개 활성 항목 · {snapshot.createdAt.slice(0, 10)}</span>
+                  <span>
+                    {snapshot.items.filter((item) => item.status !== "ignored").length}개 활성 항목
+                    · {snapshot.createdAt.slice(0, 10)}
+                  </span>
                 </div>
                 {snapshot.version === automation.memoryVersion ? (
                   <small>현재</small>
@@ -215,30 +229,9 @@ function MemoryContext({
                 )}
               </div>
             ))}
-            {memoryEvents.slice(0, 4).map((event) => {
-              const subject = memoryItems.find((item) => item.id === event.memoryItemId)?.subject ?? "메모리 항목";
-              return (
-                <div className="memory-audit-row" key={event.id}>
-                  <span>{event.eventType === "restore" ? "복원" : "변경"}</span>
-                  <div><strong>{subject}</strong><small>사용자 · {event.createdAt.slice(0, 16).replace("T", " ")}</small></div>
-                </div>
-              );
-            })}
-          </div>
-        </details>
-        <details className="prompt-preview-details version-history-details">
-          <summary>
-            프롬프트 버전 비교
-            <ChevronRight size={15} aria-hidden="true" />
-          </summary>
-          <div className="prompt-version-list" data-testid="prompt-version-history">
-            {promptVersions.map((version) => (
-              <article key={version.id}>
-                <div><strong>Prompt v{version.version}</strong><span>{version.version === automation.promptVersion ? "현재" : "이전"}</span></div>
-                <p>{version.instruction}</p>
-                {version.changeReason ? <small>{version.changeReason}</small> : null}
-              </article>
-            ))}
+            <div className="memory-audit-summary">
+              감사 이벤트 {memoryEvents.length}건 · Prompt 버전 {promptVersions.length}개
+            </div>
           </div>
         </details>
       </section>
@@ -265,6 +258,7 @@ function MemoryContext({
               <small>{run.status === "running" ? "실행 중" : formatDuration(run.durationMs)}</small>
             </div>
           ))}
+          {!runs.length ? <small>실행 이력이 없습니다.</small> : null}
         </div>
       </section>
     </div>
@@ -306,7 +300,9 @@ interface ResultWorkspaceProps {
   onApplyPendingUpdate: () => void;
   onCancelPendingUpdate: () => void;
   onRestoreMemory: (version: number) => void;
-  displayRaw: boolean;
+  rawOutput?: string;
+  isRawLoading?: boolean;
+  onLoadRaw?: () => void;
 }
 
 export function ResultWorkspace({
@@ -329,25 +325,19 @@ export function ResultWorkspace({
   onApplyPendingUpdate,
   onCancelPendingUpdate,
   onRestoreMemory,
-  displayRaw,
+  rawOutput,
+  isRawLoading,
+  onLoadRaw,
 }: ResultWorkspaceProps) {
   const resultRun = run?.artifact ? run : runs.find((candidate) => candidate.artifact);
   const result = resultRun?.artifact?.structuredResult;
-  const runStatusLabel = isRunning
-    ? "실행 중"
-    : run?.status === "succeeded"
-      ? "완료"
-      : run?.status === "failed"
-        ? "실패"
-        : run?.status === "review_required"
-          ? "검토 필요"
-          : "예정";
+  const visibleStatus: RunStatus = isRunning ? "running" : run?.status ?? "queued";
 
   return (
-    <section className="panel result-workspace" aria-labelledby="selected-result-title">
+    <section className="result-workspace" aria-labelledby="selected-result-title">
       <div className="result-titlebar">
         <div>
-          <span>선택된 실행 결과</span>
+          <span>선택한 자동화 결과</span>
           <h2 id="selected-result-title">{schedule.title}</h2>
         </div>
         {automation ? (
@@ -358,37 +348,62 @@ export function ResultWorkspace({
             disabled={isRunning}
             data-testid="manual-run-button"
           >
-            {isRunning ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <Play size={15} fill="currentColor" aria-hidden="true" />}
-            {isRunning ? "실행 중" : "새로 실행"}
+            {isRunning
+              ? <LoaderCircle className="spin" size={16} aria-hidden="true" />
+              : <Play size={15} fill="currentColor" aria-hidden="true" />}
+            {isRunning ? "실행 중" : "지금 실행"}
           </button>
         ) : null}
       </div>
 
       {automation ? (
-        <div className="run-metadata-bar">
-          <span className={`run-state-badge run-${isRunning ? "running" : run?.status ?? "queued"}`}>
-            {runStatusLabel}
+        <div
+          className="run-metadata-bar"
+          tabIndex={0}
+          aria-label="실행 메타데이터, 가로로 스크롤할 수 있습니다"
+        >
+          <span className={`run-state-badge run-${visibleStatus}`}>{runStatusLabels[visibleStatus]}</span>
+          <span>
+            <Clock3 size={14} aria-hidden="true" />
+            {run?.startedAt || run?.scheduledFor
+              ? new Date(run.startedAt ?? run.scheduledFor ?? "").toLocaleString("ko-KR", {
+                  timeZone: automation.timezone,
+                })
+              : new Date(automation.nextRunAt).toLocaleString("ko-KR", {
+                  timeZone: automation.timezone,
+                })}
           </span>
-          <span><Clock3 size={14} aria-hidden="true" /> 2025.05.20 09:00</span>
           <span>
             <Bot size={14} aria-hidden="true" />
-            {run?.provider === "simulator" ? "결정론적 시뮬레이터" : run?.model ?? automation.model}
+            {run?.provider === "simulator" ? "명시적 시뮬레이터" : run?.model ?? automation.model}
           </span>
-          <span>Prompt v{automation.promptVersion}</span>
-          <span>Memory v{automation.memoryVersion}</span>
+          <span>Prompt v{run?.promptVersion ?? automation.promptVersion}</span>
+          <span>Memory v{run?.memoryVersion ?? automation.memoryVersion}</span>
           <span>{formatDuration(run?.durationMs)}</span>
         </div>
       ) : null}
 
       {!automation || !result ? (
-        <EmptyResult schedule={schedule} />
+        <>
+          {run?.status === "failed" ? (
+            <div className="run-failure-banner result-empty-failure" role="alert">
+              <CircleAlert size={17} aria-hidden="true" />
+              <div>
+                <strong>최근 실행이 실패했습니다.</strong>
+                <span>{run.errorCode ?? "RUN_FAILED"} · {run.errorMessage ?? "실행 이력에서 원인과 복구 방법을 확인하세요."}</span>
+              </div>
+            </div>
+          ) : null}
+          <EmptyResult schedule={schedule} />
+        </>
       ) : (
         <div className="result-layout">
           <article className="result-document" aria-label="구조화된 실행 결과">
             {isRunning ? (
               <div className="running-banner" role="status">
                 <LoaderCircle className="spin" size={17} aria-hidden="true" />
-                현재 Prompt v{automation.promptVersion}와 Memory v{automation.memoryVersion}로 새 결과를 생성하고 있습니다.
+                고정된 Prompt v{run?.promptVersion ?? automation.promptVersion}와
+                Memory v{run?.memoryVersion ?? automation.memoryVersion}로 실행하고 있습니다.
               </div>
             ) : null}
 
@@ -397,7 +412,7 @@ export function ResultWorkspace({
                 <CircleAlert size={17} aria-hidden="true" />
                 <div>
                   <strong>최근 실행이 실패했습니다.</strong>
-                  <span>{run.errorCode ?? "RUN_FAILED"} · {run.errorMessage ?? "실행 원인을 확인한 뒤 다시 시도하세요."}</span>
+                  <span>{run.errorCode ?? "RUN_FAILED"} · {run.errorMessage ?? "실행 이력에서 원인과 복구 방법을 확인하세요."}</span>
                 </div>
               </div>
             ) : null}
@@ -445,14 +460,16 @@ export function ResultWorkspace({
             <section className="result-section" aria-labelledby="actions-title">
               <div className="result-section-title">
                 <CircleAlert size={17} aria-hidden="true" />
-                <div><h3 id="actions-title">추천 행동</h3><span>지금 확인하거나 실행할 항목</span></div>
+                <div><h3 id="actions-title">권장 행동</h3><span>지금 확인하거나 실행할 항목</span></div>
               </div>
               <div className="action-list">
                 {result.actionItems.map((item, index) => (
                   <div className="action-row" key={item.id}>
                     <span>{index + 1}</span>
                     <div><strong>{item.title}</strong><p>{item.description}</p></div>
-                    <small className={`priority-${item.priority}`}>{item.priority === "high" ? "높음" : item.priority === "medium" ? "보통" : "낮음"}</small>
+                    <small className={`priority-${item.priority}`}>
+                      {item.priority === "high" ? "높음" : item.priority === "medium" ? "보통" : "낮음"}
+                    </small>
                   </div>
                 ))}
               </div>
@@ -462,7 +479,10 @@ export function ResultWorkspace({
               <section className="result-section" aria-labelledby="suggestions-title">
                 <div className="result-section-title">
                   <Sparkles size={17} aria-hidden="true" />
-                  <div><h3 id="suggestions-title">다음 실행 메모리 제안</h3><span>사용자 승인 전에는 적용되지 않습니다</span></div>
+                  <div>
+                    <h3 id="suggestions-title">다음 실행 메모리 제안</h3>
+                    <span>사용자 승인 전에는 적용되지 않습니다</span>
+                  </div>
                 </div>
                 <div className="memory-suggestion-list">
                   {result.nextRunSuggestions.map((suggestion) => {
@@ -474,7 +494,9 @@ export function ResultWorkspace({
                       title: suggestion.subject,
                       summary: suggestion.rationale,
                       tone: "neutral",
-                      memoryStatus: memoryItems.find((item) => item.subject === suggestion.subject)?.status ?? "tracking",
+                      memoryStatus: memoryItems.find(
+                        (item) => item.subject === suggestion.subject,
+                      )?.status ?? "tracking",
                     };
                     return (
                       <div className="memory-suggestion-row" key={suggestion.id}>
@@ -505,26 +527,26 @@ export function ResultWorkspace({
                 {result.sources.map((source) => (
                   <div className="source-row" key={source.id}>
                     <span>{source.publisher}</span>
-                    <strong>{source.title}</strong>
+                    {source.url ? (
+                      <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+                    ) : <strong>{source.title}</strong>}
                     <time>{source.publishedAt}</time>
                   </div>
                 ))}
               </div>
             </section>
 
-            <details className="result-detail-disclosure">
+            <details
+              className="result-detail-disclosure"
+              onToggle={(event) => {
+                if (event.currentTarget.open && !rawOutput) onLoadRaw?.();
+              }}
+            >
               <summary>전체 상세 결과와 원본 보기 <ChevronRight size={15} aria-hidden="true" /></summary>
               <p>{result.detail}</p>
-              <pre>{resultRun?.artifact?.rawOutput}</pre>
+              <pre>{isRawLoading ? "원본을 불러오는 중…" : rawOutput ?? "원본을 불러오지 못했습니다."}</pre>
             </details>
           </article>
-
-          {displayRaw && resultRun?.artifact?.rawOutput ? (
-            <section className="result-raw-output" aria-label="실행 원본 결과">
-              <h4>원본 결과</h4>
-              <pre>{resultRun.artifact.rawOutput}</pre>
-            </section>
-          ) : null}
 
           <aside className="result-context" aria-label="다음 실행 컨텍스트">
             {pendingUpdate ? (
@@ -539,8 +561,8 @@ export function ResultWorkspace({
               <div className="context-guidance">
                 <Sparkles size={17} aria-hidden="true" />
                 <div>
-                  <strong>결과가 다음 실행을 바꿉니다</strong>
-                  <p>결과 항목의 상태를 선택하면 다음 프롬프트에 미칠 영향을 먼저 보여드립니다.</p>
+                  <strong>결과가 다음 실행의 입력이 됩니다</strong>
+                  <p>결과 항목의 상태를 선택하면 실제 반영 전 프롬프트 영향을 먼저 보여드립니다.</p>
                 </div>
               </div>
             )}

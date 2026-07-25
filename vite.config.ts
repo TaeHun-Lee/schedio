@@ -20,6 +20,8 @@ const localBindingConfig = {
           binding: d1,
           database_name: "site-creator-d1",
           database_id: SITE_CREATOR_PLACEHOLDER_DATABASE_ID,
+          // The generated Wrangler config lives in dist/server.
+          migrations_dir: "../../drizzle",
         },
       ]
     : [],
@@ -31,6 +33,9 @@ const localBindingConfig = {
         },
       ]
     : [],
+  triggers: {
+    crons: ["* * * * *"],
+  },
 };
 
 export default defineConfig(async () => {

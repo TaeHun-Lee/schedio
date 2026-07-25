@@ -1,87 +1,95 @@
 import { AlertTriangle, ArrowRight, LoaderCircle } from "lucide-react";
-import type { AttentionItemData } from "@/types/schedule";
+import type { AttentionItem } from "@/types/automation";
 
 interface AttentionPanelProps {
-  items: AttentionItemData[];
+  items: AttentionItem[];
+  busyId?: string;
   onSelectSchedule: (scheduleId: string) => void;
-  onAction: (item: AttentionItemData) => void;
+  onAction: (
+    item: AttentionItem,
+    action: "retry" | "review" | "ignore" | "reconnect",
+  ) => void;
 }
 
-function AttentionItem({
-  item,
+const actionLabels = {
+  retry: "다시 실행",
+  reconnect: "다시 연결",
+  review: "검토하기",
+  ignore: "무시",
+} as const;
+
+export function AttentionPanel({
+  items,
+  busyId,
   onSelectSchedule,
   onAction,
-}: {
-  item: AttentionItemData;
-  onSelectSchedule: (scheduleId: string) => void;
-  onAction: (item: AttentionItemData) => void;
-}) {
-  const buttonLabel = item.status === "running"
-    ? "실행 중"
-    : item.status === "resolved"
-      ? "완료"
-      : item.actionLabel;
-
-  return (
-    <article className={`attention-item attention-${item.status}`}>
-      <button
-        type="button"
-        className="attention-select"
-        onClick={() => item.scheduleId && onSelectSchedule(item.scheduleId)}
-        disabled={!item.scheduleId}
-        aria-label={item.scheduleId ? `${item.title} 관련 일정 선택` : item.title}
-      >
-        <span className="warning-icon" aria-hidden="true">
-          <AlertTriangle size={20} />
-        </span>
-        <span className="attention-copy">
-          <strong>{item.title}</strong>
-          <span>{item.description}</span>
-        </span>
-      </button>
-      <button
-        className="attention-action"
-        type="button"
-        onClick={() => onAction(item)}
-        disabled={item.status !== "idle"}
-        data-testid={`attention-action-${item.action}`}
-      >
-        {item.status === "running" ? <LoaderCircle className="spin" size={15} aria-hidden="true" /> : null}
-        {buttonLabel}
-      </button>
-      <button
-        className="attention-arrow"
-        type="button"
-        onClick={() => item.scheduleId && onSelectSchedule(item.scheduleId)}
-        disabled={!item.scheduleId}
-        aria-label={`${item.title} 상세 보기`}
-      >
-        <ArrowRight size={19} aria-hidden="true" />
-      </button>
-    </article>
+}: AttentionPanelProps) {
+  const activeItems = items.filter(
+    (item) => item.status === "open" || item.status === "processing",
   );
-}
 
-export function AttentionPanel({ items, onSelectSchedule, onAction }: AttentionPanelProps) {
   return (
     <section className="panel attention-panel" aria-labelledby="attention-title">
       <div className="attention-heading">
         <div>
           <h2 id="attention-title">확인이 필요한 작업</h2>
-          <span>{items.filter((item) => item.status === "idle").length}</span>
+          <span>{activeItems.length}</span>
         </div>
-        <p>문제가 발생했거나 사용자의 확인을 기다리는 작업입니다.</p>
+        <p>오류 원인과 복구 행동을 실행 이력과 함께 관리합니다.</p>
       </div>
-      <div className="attention-list">
-        {items.map((item) => (
-          <AttentionItem
-            key={item.id}
-            item={item}
-            onSelectSchedule={onSelectSchedule}
-            onAction={onAction}
-          />
-        ))}
-      </div>
+      {activeItems.length ? (
+        <div className="attention-list">
+          {activeItems.map((item) => (
+            <article className={`attention-item attention-${item.status}`} key={item.id}>
+              <button
+                type="button"
+                className="attention-select"
+                onClick={() => item.automationId && onSelectSchedule(item.automationId)}
+                disabled={!item.automationId}
+                aria-label={`${item.title} 관련 자동화 선택`}
+              >
+                <span className="warning-icon" aria-hidden="true">
+                  <AlertTriangle size={20} />
+                </span>
+                <span className="attention-copy">
+                  <strong>{item.title}</strong>
+                  <span>
+                    {item.description}
+                    {item.errorStage ? ` · ${item.errorStage} 단계` : ""}
+                    {item.lastSuccessAt ? ` · 마지막 성공 ${new Date(item.lastSuccessAt).toLocaleString("ko-KR")}` : ""}
+                  </span>
+                </span>
+              </button>
+              <button
+                className="attention-action"
+                type="button"
+                onClick={() => onAction(item, item.recoveryAction)}
+                disabled={busyId === item.id || item.status === "processing"}
+                data-testid={`attention-action-${item.recoveryAction}`}
+              >
+                {busyId === item.id
+                  ? <LoaderCircle className="spin" size={15} aria-hidden="true" />
+                  : null}
+                {actionLabels[item.recoveryAction]}
+              </button>
+              <button
+                className="attention-arrow"
+                type="button"
+                onClick={() => item.automationId && onSelectSchedule(item.automationId)}
+                disabled={!item.automationId}
+                aria-label={`${item.title} 상세 보기`}
+              >
+                <ArrowRight size={19} aria-hidden="true" />
+              </button>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className="empty-state attention-empty-state">
+          <p>확인이 필요한 작업이 없습니다.</p>
+          <span>실패 또는 검토 요청이 발생하면 여기에 표시합니다.</span>
+        </div>
+      )}
     </section>
   );
 }

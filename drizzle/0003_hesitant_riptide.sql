@@ -1,0 +1,1 @@
+ALTER TABLE `result_artifacts` ADD `normalization_status` text DEFAULT 'strict' NOT NULL;

@@ -78,12 +78,14 @@ export function generateMockStructuredResult(
         publisher: "공식 제품 업데이트",
         title: "기업용 에이전트 실행과 관리 기능 발표",
         publishedAt: "2025.05.20",
+        url: "https://example.com/product-update",
       },
       {
         id: `source-research-${runNumber}`,
         publisher: "산업 리서치",
         title: "AI 에이전트 도입 기업의 운영 통제 요구 분석",
         publishedAt: "2025.05.20",
+        url: "https://example.com/industry-research",
       },
     ],
     nextRunSuggestions: [

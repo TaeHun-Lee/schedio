@@ -2,6 +2,7 @@ export type ScheduleStatus =
   | "running"
   | "scheduled"
   | "completed"
+  | "paused"
   | "failed"
   | "review_required";
 
