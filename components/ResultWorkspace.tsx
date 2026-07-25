@@ -306,6 +306,7 @@ interface ResultWorkspaceProps {
   onApplyPendingUpdate: () => void;
   onCancelPendingUpdate: () => void;
   onRestoreMemory: (version: number) => void;
+  displayRaw: boolean;
 }
 
 export function ResultWorkspace({
@@ -328,6 +329,7 @@ export function ResultWorkspace({
   onApplyPendingUpdate,
   onCancelPendingUpdate,
   onRestoreMemory,
+  displayRaw,
 }: ResultWorkspaceProps) {
   const resultRun = run?.artifact ? run : runs.find((candidate) => candidate.artifact);
   const result = resultRun?.artifact?.structuredResult;
@@ -516,6 +518,13 @@ export function ResultWorkspace({
               <pre>{resultRun?.artifact?.rawOutput}</pre>
             </details>
           </article>
+
+          {displayRaw && resultRun?.artifact?.rawOutput ? (
+            <section className="result-raw-output" aria-label="실행 원본 결과">
+              <h4>원본 결과</h4>
+              <pre>{resultRun.artifact.rawOutput}</pre>
+            </section>
+          ) : null}
 
           <aside className="result-context" aria-label="다음 실행 컨텍스트">
             {pendingUpdate ? (

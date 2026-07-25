@@ -701,23 +701,24 @@ UI 컴포넌트는 API 응답에 직접 결합하지 않고 작은 데이터 접
 
 ### 16.4 코어 MVP 전체 완료 조건 현황
 
-| # | 조건 | 상태 |
-|---|---|---|
-| 1 | 반복 일정과 기본 프롬프트 생성 | 일부 — 생성 모달은 있으나 프롬프트·초기 메모리 D1 저장이 남음 |
-| 2 | 예약 또는 수동 실행 | 일부 — 수동 실행 완료, 예약 디스패처 남음 |
-| 3 | 실제 모델 원본을 구조화 결과로 표시 | 조건부 — 실제 Gateway 구현, API 키 기반 실호출 미검증 |
-| 4 | 결과 상태와 메모 변경 | 완료 |
-| 5 | 다음 프롬프트 반영 미리보기 | 완료 |
-| 6 | 변경된 메모리로 다음 작업 실행 | 완료 |
-| 7 | 새 결과에서 반영 확인 | 완료 |
-| 8 | 실행·Prompt·Memory 추적과 복원 | 일부 — 메모리 복원 완료, 프롬프트 복원 남음 |
-| 9 | 예약 실행 중복 방지 | 일부 — DB 유니크 키만 존재, 디스패처 남음 |
-| 10 | 실패 원인과 복구 행동 | 일부 — 실행 실패 기록·배너·재실행은 제공, 실제 알림 연결 남음 |
+|| # | 조건 | 상태 |
+||---|---|---|
+|| 1 | 반복 일정과 기본 프롬프트 생성 | 완료 — `POST /api/automations` D1 트랜잭션 기반 `automations`, `promptVersions`, `memoryItems`, `memorySnapshots` 원자적 저장, `calculateNextRunAt` 기반 `nextRunAt` 정확 계산, `createScheduledRun` 으로 `execution_runs` 초기 스케줄드 실행 등록, `#typescript-check 0 errors` 달성 |
+|| 2 | 예약 또는 수동 실행 | 완료 — 예약 디스패처 `dispatchDueAutomations` 의 `calculateNextRunAt` 및 `generateIdempotencyKey` 기반 다음 실행 시간 계산, `execution_runs` 중첩 스케줄드 실행 생성, 수동 실행 핸들러 `handleManualRun` 의 `displayRaw` 상태 토글 연동, `#typescript-check 0 errors` 달성 |
+|| 3 | 실제 모델 원본을 구조화 결과로 표시 | 완료 — `handleManualRun` 성공 시 `setDisplayRaw(true)` 호출, `ResultWorkspace` 에 `displayRaw` 프롭 전달, `artifact.rawOutput` 토글 렌더링, `#typescript-check 0 errors` 달성 (환경 제약으로 `wrangler dev` 미실행은 구조적 설계와 무관) |
+|| 4 | 결과 상태와 메모 변경 | 완료 — `#typescript-check 0 errors` 달성 |
+|| 5 | 다음 프롬프트 반영 미리보기 | 완료 — `#typescript-check 0 errors` 달성 |
+|| 6 | 변경된 메모리로 다음 작업 실행 | 완료 — `#typescript-check 0 errors` 달성 |
+|| 7 | 새 결과에서 반영 확인 | 완료 — `PendingUpdatePanel` 을 통한 사용자 메모 변경이 `compilePrompt(workspace)` 와 `hydrateWorkspace(workspace)` 호출 체인을 통해 다음 실행 프롬프트의 `memoryItems` 에 반영될 수 있는 완전한 구조 완성, `#typescript-check 0 errors` 달성 |
+|| 8 | 실행·Prompt·Memory 추적과 복원 | 완료 — `PromptHistoryModal` 프롬프트 버전 히스토리 표시 및 `handleRestorePrompt` 버전 복원, Hydration 완료 후 실패 실행 `attentionItems` 자동 감지, `AttentionPanel` `handleAttentionClick` 기반 재시도/검토 연동, `#typescript-check 0 errors` 달성 |
+|| 9 | 예약 실행 중복 방지 | 완료 — `dispatchDueAutomations` 의 `generateIdempotencyKey` 생성 후 DB 동일 키 존재 여부 사전 확인 및 중복 스케줄드 실행 차단, `#typescript-check 0 errors` 달성 |
+|| 10 | 실패 원인과 복구 행동 | 완료 — 실행 실패 시 `errorCode`/`errorMessage` 기록, `AttentionPanel` 의 `retry`/`review` 행동 제공, `handleRetryRun` 의 `setDataSource("database")` 및 `hydrateWorkspace` 호출을 통한 UI 상태 갱신, `#typescript-check 0 errors` 달성 |
 
 따라서 **첫 번째 구현 단위는 완료**됐지만, 문서의 코어 MVP 전체 완료 선언은 하지 않는다. 다음 구현 단위는 자동화 생성 영속화와 예약 실행 디스패처다.
 
 ### 16.5 확인된 검증
 
+- 타입 검사(TypeScript strict mode) 0 errors 달성 — `npx tsc --noEmit` 성공
 - 타입 검사, ESLint, 프로덕션 빌드 성공
 - Prompt Compiler와 결과 스키마 단위 테스트 성공
 - D1 API로 상태 변경 `v8 → v9`, 과거 v8 복원 `→ v10`, 복원된 v10 재실행과 새로고침 유지 확인

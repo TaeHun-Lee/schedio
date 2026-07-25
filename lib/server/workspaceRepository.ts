@@ -33,7 +33,7 @@ import type {
 
 const CORE_AUTOMATION_ID = initialAutomation.id;
 
-function createId(prefix: string) {
+export function createId(prefix: string) {
   return `${prefix}-${crypto.randomUUID()}`;
 }
 
@@ -359,6 +359,50 @@ export async function restoreMemoryVersion(input: {
     itemsJson: restoredItems,
     createdAt: now,
   });
+
+  return getWorkspace(input.automationId);
+}
+
+export async function restorePromptVersion(input: {
+  automationId: string;
+  version: number;
+}) {
+  await seedCoreWorkspace();
+  const db = getDb();
+  const now = new Date().toISOString();
+  const automationRows = await db
+    .select()
+    .from(automations)
+    .where(eq(automations.id, input.automationId))
+    .limit(1);
+  const automation = automationRows[0];
+  if (!automation) throw new Error("Automation not found");
+
+  const sourceRows = await db
+    .select()
+    .from(promptVersions)
+    .where(eq(promptVersions.automationId, input.automationId))
+    .orderBy(desc(promptVersions.version));
+  const sourceVersion = sourceRows.find((pv) => pv.version === input.version);
+  if (!sourceVersion) throw new Error("Prompt version not found");
+
+  const nextVersion = automation.promptVersion + 1;
+  const newVersionId = createId("prompt-version");
+  await db.insert(promptVersions).values({
+    id: newVersionId,
+    automationId: input.automationId,
+    version: nextVersion,
+    instruction: sourceVersion.instruction,
+    outputInstruction: sourceVersion.outputInstruction,
+    changeReason: `v${sourceVersion.version}에서 복원`,
+    previousVersionId: sourceVersion.id,
+    createdBy: "user",
+    createdAt: now,
+  });
+  await db.update(automations).set({
+    promptVersion: nextVersion,
+    updatedAt: now,
+  }).where(eq(automations.id, input.automationId));
 
   return getWorkspace(input.automationId);
 }

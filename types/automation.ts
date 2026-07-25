@@ -175,3 +175,13 @@ export interface AutomationWorkspacePayload {
   userUpdates: UserUpdate[];
   compiledPrompt: string;
 }
+
+export interface ScheduleItem {
+  id: string;
+  automationId: string;
+  name: string;
+  scheduleLabel: string;
+  nextRunAt: string;
+  status: AutomationStatus;
+  createdAt: string;
+}
