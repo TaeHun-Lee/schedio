@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
+import { useState } from "react";
 import { memoryStatusLabels } from "@/lib/promptCompiler";
 import type {
   Automation,
@@ -24,6 +25,7 @@ import type {
   MemoryItem,
   MemorySnapshot,
   MemoryStatus,
+  MemoryMutationProposal,
   PendingMemoryUpdate,
   PromptVersion,
   ResultItem,
@@ -115,7 +117,7 @@ function PendingUpdatePanel({
     <section className="memory-update-preview" aria-labelledby="memory-update-title" data-testid="memory-update-preview">
       <div className="memory-update-kicker">
         <Sparkles size={15} aria-hidden="true" />
-        다음 실행 반영 미리보기
+        피드백 변경 작성
       </div>
       <h3 id="memory-update-title">{update.subject}</h3>
       <div className="memory-status-change">
@@ -133,17 +135,92 @@ function PendingUpdatePanel({
         />
       </label>
       <div className="prompt-impact">
-        <span>다음 프롬프트 영향</span>
+        <span>서버 검증 전 예상 영향</span>
         <p>{update.promptImpact}</p>
       </div>
       <div className="memory-update-actions">
         <button className="secondary-button" type="button" onClick={onCancel} disabled={isSaving}>취소</button>
-        <button className="primary-button" type="button" onClick={onApply} disabled={isSaving} data-testid="apply-memory-update">
+        <button className="primary-button" type="button" onClick={onApply} disabled={isSaving} data-testid="preview-memory-update">
           {isSaving ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : null}
-          {isSaving ? "저장 중" : "메모리에 적용"}
+          {isSaving ? "검증 중" : "서버 미리보기"}
         </button>
       </div>
     </section>
+  );
+}
+
+function ServerProposalPanel({
+  proposal,
+  isSaving,
+  onApprove,
+  onReject,
+}: {
+  proposal: MemoryMutationProposal;
+  isSaving: boolean;
+  onApprove: () => void;
+  onReject: () => void;
+}) {
+  return (
+    <section className="memory-update-preview" data-testid="server-proposal-preview" aria-label="서버 변경 미리보기">
+      <div className="memory-update-kicker"><Sparkles size={15} aria-hidden="true" /> 서버 검증 완료</div>
+      <h3>{proposal.preview.summary}</h3>
+      <p>Memory v{proposal.expectedMemoryVersion} 기준 · {proposal.status}</p>
+      <div className="prompt-impact">
+        <span>승인 후 다음 프롬프트 영향</span>
+        <p>{proposal.preview.promptImpact}</p>
+      </div>
+      {proposal.preview.warnings.length ? (
+        <ul>{proposal.preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+      ) : null}
+      <details>
+        <summary>변경 전후 JSON</summary>
+        <pre>{JSON.stringify({ before: proposal.preview.before, after: proposal.preview.after }, null, 2)}</pre>
+      </details>
+      <div className="memory-update-actions">
+        <button className="secondary-button" type="button" onClick={onReject} disabled={isSaving} data-testid="reject-server-proposal">거절</button>
+        <button className="primary-button" type="button" onClick={onApprove} disabled={isSaving || proposal.status !== "pending"} data-testid="approve-server-proposal">
+          {isSaving ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : null}
+          승인하고 적용
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function FeedbackComposer({
+  isSaving,
+  onPreview,
+}: {
+  isSaving: boolean;
+  onPreview: (text: string) => Promise<boolean>;
+}) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      className="memory-update-preview feedback-composer"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (await onPreview(text)) setText("");
+      }}
+    >
+      <div className="memory-update-kicker"><BookOpen size={15} aria-hidden="true" /> 자유형 피드백</div>
+      <label className="memory-note-field">
+        <span>다음 실행에서 기억할 내용</span>
+        <textarea
+          rows={4}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          placeholder="해석하거나 추측하지 않고 원문 그대로 메모리에 보존합니다."
+          data-testid="feedback-text"
+          required
+          maxLength={4000}
+        />
+      </label>
+      <button className="primary-button" type="submit" disabled={isSaving || !text.trim()} data-testid="preview-free-text-feedback">
+        {isSaving ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : null}
+        서버 미리보기
+      </button>
+    </form>
   );
 }
 
@@ -291,13 +368,19 @@ interface ResultWorkspaceProps {
   promptVersions: PromptVersion[];
   promptPreview: string;
   pendingUpdate: PendingMemoryUpdate | null;
+  pendingProposal: MemoryMutationProposal | null;
+  memoryMutationProposals: MemoryMutationProposal[];
   isRunning: boolean;
   isSavingMemory: boolean;
   isRestoringMemory: boolean;
   onRun: () => void;
   onProposeUpdate: (item: ResultItem, status: MemoryStatus) => void;
   onPendingNoteChange: (note: string) => void;
-  onApplyPendingUpdate: () => void;
+  onPreviewPendingUpdate: () => void;
+  onPreviewFreeTextFeedback: (text: string) => Promise<boolean>;
+  onReviewProposal: (proposal: MemoryMutationProposal) => void;
+  onApprovePendingProposal: (proposalId: string) => void;
+  onRejectPendingProposal: (proposalId: string) => void;
   onCancelPendingUpdate: () => void;
   onRestoreMemory: (version: number) => void;
   rawOutput?: string;
@@ -316,13 +399,19 @@ export function ResultWorkspace({
   promptVersions,
   promptPreview,
   pendingUpdate,
+  pendingProposal,
+  memoryMutationProposals,
   isRunning,
   isSavingMemory,
   isRestoringMemory,
   onRun,
   onProposeUpdate,
   onPendingNoteChange,
-  onApplyPendingUpdate,
+  onPreviewPendingUpdate,
+  onPreviewFreeTextFeedback,
+  onReviewProposal,
+  onApprovePendingProposal,
+  onRejectPendingProposal,
   onCancelPendingUpdate,
   onRestoreMemory,
   rawOutput,
@@ -495,21 +584,11 @@ export function ResultWorkspace({
                 </div>
                 <div className="memory-suggestion-list">
                   {result.nextRunSuggestions.map((suggestion) => {
-                    const sourceItem = [...result.changes, ...result.findings]
-                      .find((item) => item.memoryRecordId === suggestion.memoryRecordId)
-                      ?? [...result.changes, ...result.findings]
-                        .find((item) => item.subject === suggestion.subject);
-                    const proposalItem: ResultItem = sourceItem ?? {
-                      id: suggestion.id,
-                      memoryRecordId: suggestion.memoryRecordId,
-                      subject: suggestion.subject,
-                      title: suggestion.subject,
-                      summary: suggestion.rationale,
-                      tone: "neutral",
-                      memoryStatus: memoryItems.find(
-                        (item) => item.subject === suggestion.subject,
-                      )?.status ?? "tracking",
-                    };
+                    const persistedProposal = memoryMutationProposals.find((proposal) => (
+                      proposal.runId === resultRun?.id
+                        && proposal.resultItemId === suggestion.id
+                        && proposal.source === "result_suggestion"
+                    ));
                     return (
                       <div className="memory-suggestion-row" key={suggestion.id}>
                         <div>
@@ -518,10 +597,11 @@ export function ResultWorkspace({
                         </div>
                         <button
                           type="button"
-                          onClick={() => onProposeUpdate(proposalItem, suggestion.recommendedStatus)}
+                          onClick={() => persistedProposal && onReviewProposal(persistedProposal)}
+                          disabled={!persistedProposal || persistedProposal.status !== "pending"}
                           data-testid={`memory-suggestion-${suggestion.id}`}
                         >
-                          영향 미리보기
+                          {persistedProposal?.status === "pending" ? "승인 검토" : persistedProposal?.status ?? "제안 준비 중"}
                         </button>
                       </div>
                     );
@@ -561,12 +641,19 @@ export function ResultWorkspace({
           </article>
 
           <aside className="result-context" aria-label="다음 실행 컨텍스트">
-            {pendingUpdate ? (
+            {pendingProposal ? (
+              <ServerProposalPanel
+                proposal={pendingProposal}
+                isSaving={isSavingMemory}
+                onApprove={() => onApprovePendingProposal(pendingProposal.id)}
+                onReject={() => onRejectPendingProposal(pendingProposal.id)}
+              />
+            ) : pendingUpdate ? (
               <PendingUpdatePanel
                 update={pendingUpdate}
                 isSaving={isSavingMemory}
                 onNoteChange={onPendingNoteChange}
-                onApply={onApplyPendingUpdate}
+                onApply={onPreviewPendingUpdate}
                 onCancel={onCancelPendingUpdate}
               />
             ) : (
@@ -578,6 +665,9 @@ export function ResultWorkspace({
                 </div>
               </div>
             )}
+            {!pendingProposal && !pendingUpdate ? (
+              <FeedbackComposer isSaving={isSavingMemory} onPreview={onPreviewFreeTextFeedback} />
+            ) : null}
             <MemoryContext
               automation={automation}
               memoryItems={memoryItems}

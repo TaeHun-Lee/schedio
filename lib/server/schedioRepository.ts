@@ -14,6 +14,7 @@ import {
   operationEvents,
   promptVersions,
   resultArtifacts,
+  userUpdateMemoryRecordEvents,
   userUpdates,
 } from "@/db/schema";
 import { compilePrompt } from "@/lib/promptCompiler";
@@ -388,6 +389,14 @@ export function previewAutomation(
     nextRunAt: draft.automation.nextRunAt,
     compiledPrompt: draft.compiledPrompt,
     scheduleLabel: draft.automation.scheduleLabel,
+    domainDefinition: draft.kernel.domain,
+    memorySchema: draft.kernel.schema,
+    initialMemorySnapshot: draft.kernel.snapshot,
+    validation: {
+      valid: true,
+      recordCount: draft.kernel.records.length,
+      schemaMode: draft.kernel.schema.mode,
+    },
   };
 }
 
@@ -637,6 +646,17 @@ export async function getAutomationWorkspace(
     ? await db.select().from(resultArtifacts)
         .where(inArray(resultArtifacts.runId, runIds))
     : [];
+  const updateIds = updateRows.map((row) => row.id);
+  const updateEventLinkRows = updateIds.length
+    ? await db.select().from(userUpdateMemoryRecordEvents)
+        .where(inArray(userUpdateMemoryRecordEvents.userUpdateId, updateIds))
+    : [];
+  const eventIdsByUpdate = new Map<string, string[]>();
+  for (const link of updateEventLinkRows) {
+    const ids = eventIdsByUpdate.get(link.userUpdateId) ?? [];
+    ids.push(link.memoryRecordEventId);
+    eventIdsByUpdate.set(link.userUpdateId, ids);
+  }
   const artifactByRun = new Map(
     artifactRows.map((artifact) => [artifact.runId, artifact]),
   );
@@ -667,6 +687,7 @@ export async function getAutomationWorkspace(
       action: row.action,
       value: row.valueJson ?? undefined,
       memoryEventId: row.memoryEventId ?? undefined,
+      memoryRecordEventIds: eventIdsByUpdate.get(row.id) ?? [],
       actorId: row.actorId,
       createdAt: row.createdAt,
     })),

@@ -4,6 +4,8 @@ import {
   validateDeclarativeRuleDefinitions,
   validateSchemaDefinition,
 } from "@/lib/memoryKernel";
+import { validateEvidenceRequirements } from "@/lib/evidenceFabric";
+import { validateDeclarativeFeedbackMappings } from "@/lib/feedbackContract";
 import type {
   AutomationPreviewInput,
   CreateAutomationInput,
@@ -229,6 +231,23 @@ export function validateCreateAutomation(
         400,
       );
     }
+    const evidenceRequirements = domainInput.evidenceRequirements ?? [];
+    const evidenceIssues = validateEvidenceRequirements(evidenceRequirements);
+    if (evidenceIssues.length) {
+      throw new AppError("VALIDATION_ERROR", evidenceIssues.join(" "), 400);
+    }
+    const feedbackMappings = domainInput.feedbackMappings ?? [];
+    if (!Array.isArray(feedbackMappings)) {
+      throw new AppError("VALIDATION_ERROR", "피드백 mapping은 배열이어야 합니다.", 400);
+    }
+    const feedbackIssues = validateDeclarativeFeedbackMappings(feedbackMappings);
+    if (feedbackIssues.length) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        feedbackIssues.map((issue) => `${issue.path}: ${issue.message}`).join(" "),
+        400,
+      );
+    }
     domain = {
       kind: domainInput.kind,
       packId: cleanText(domainInput.packId, "도메인 pack", 120),
@@ -239,7 +258,9 @@ export function validateCreateAutomation(
       reportSchema: domainInput.reportSchema,
       promptFragment: cleanOptionalText(domainInput.promptFragment, "도메인 프롬프트", 8_000),
       dataRequirements,
+      evidenceRequirements,
       validationRules,
+      feedbackMappings,
     };
   }
 

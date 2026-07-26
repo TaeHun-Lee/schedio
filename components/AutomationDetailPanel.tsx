@@ -88,6 +88,9 @@ export function AutomationDetailPanel({
   const [rawLoading, setRawLoading] = useState(false);
   const { automation } = workspace;
   const selectedRun = workspace.runs[0];
+  const resultRun = selectedRun?.artifact
+    ? selectedRun
+    : workspace.runs.find((run) => run.artifact);
 
   async function execute<T>(
     key: string,
@@ -152,25 +155,59 @@ export function AutomationDetailPanel({
     });
   }
 
-  async function applyPendingUpdate() {
-    if (!pendingUpdate) return;
-    const next = await execute(
-      "memory-update",
-      () => schedioApi.updateMemory(automation.id, {
-        expectedRevision: automation.revision,
-        expectedMemoryVersion: automation.memoryVersion,
-        memoryItemId: pendingUpdate.memoryItemId,
-        nextStatus: pendingUpdate.nextStatus,
-        nextNote: pendingUpdate.nextNote,
-        runId: selectedRun?.id,
+  async function previewPendingUpdate() {
+    if (!pendingUpdate || !resultRun) return;
+    const proposal = await execute(
+      "feedback-preview",
+      () => schedioApi.previewRunFeedback(resultRun.id, {
+        mode: "status_note",
+        targetRecordId: pendingUpdate.memoryItemId,
+        managementState: pendingUpdate.nextStatus,
+        managementNote: pendingUpdate.nextNote,
         resultItemId: pendingUpdate.resultItemId,
-        source: "result_suggestion",
       }),
-      "승인한 변경을 다음 실행 메모리에 반영했습니다.",
+      "서버가 변경 영향을 검증했습니다. 승인 전에는 메모리가 바뀌지 않습니다.",
     );
-    if (next) {
-      onWorkspaceChange(next);
+    if (proposal) setPendingKernelProposal(proposal);
+  }
+
+  async function previewFreeTextFeedback(text: string) {
+    if (!resultRun) return false;
+    const proposal = await execute(
+      "feedback-preview",
+      () => schedioApi.previewRunFeedback(resultRun.id, {
+        mode: "free_text",
+        text,
+      }),
+      "자유형 피드백의 서버 미리보기를 만들었습니다.",
+    );
+    if (proposal) setPendingKernelProposal(proposal);
+    return Boolean(proposal);
+  }
+
+  async function approvePendingProposal(proposalId: string) {
+    const result = await execute(
+      `memory-approve-${proposalId}`,
+      () => schedioApi.approveMemoryMutation(automation.id, proposalId),
+      "승인한 변경을 새 메모리 버전으로 반영했습니다.",
+    );
+    if (result) {
+      onWorkspaceChange(result.workspace);
+      setPendingKernelProposal(null);
       setPendingUpdate(null);
+    }
+  }
+
+  async function rejectPendingProposal(proposalId: string) {
+    const result = await execute(
+      `memory-reject-${proposalId}`,
+      () => schedioApi.rejectMemoryMutation(automation.id, proposalId),
+      "변경 제안을 거절했습니다.",
+    );
+    if (result) {
+      setPendingKernelProposal(null);
+      setPendingUpdate(null);
+      await onRefresh();
     }
   }
 
@@ -304,8 +341,10 @@ export function AutomationDetailPanel({
             promptVersions={workspace.promptVersions}
             promptPreview={workspace.compiledPrompt}
             pendingUpdate={pendingUpdate}
+            pendingProposal={pendingKernelProposal}
+            memoryMutationProposals={workspace.memoryMutationProposals}
             isRunning={busy === "run" || selectedRun?.status === "running"}
-            isSavingMemory={busy === "memory-update"}
+            isSavingMemory={busy === "feedback-preview" || busy.startsWith("memory-approve") || busy.startsWith("memory-reject")}
             isRestoringMemory={busy.startsWith("memory-restore")}
             onRun={async () => {
               const run = await execute(
@@ -322,7 +361,11 @@ export function AutomationDetailPanel({
             onPendingNoteChange={(note) => {
               if (pendingUpdate) setPendingUpdate({ ...pendingUpdate, nextNote: note });
             }}
-            onApplyPendingUpdate={applyPendingUpdate}
+            onPreviewPendingUpdate={previewPendingUpdate}
+            onPreviewFreeTextFeedback={previewFreeTextFeedback}
+            onReviewProposal={setPendingKernelProposal}
+            onApprovePendingProposal={approvePendingProposal}
+            onRejectPendingProposal={rejectPendingProposal}
             onCancelPendingUpdate={() => setPendingUpdate(null)}
             onRestoreMemory={async (version) => {
               const proposal = await execute(
@@ -380,26 +423,10 @@ export function AutomationDetailPanel({
               return Boolean(proposal);
             }}
             onApprove={async (proposalId) => {
-              const result = await execute(
-                `memory-approve-${proposalId}`,
-                () => schedioApi.approveMemoryMutation(automation.id, proposalId),
-                "승인한 변경을 새 메모리 버전으로 반영했습니다.",
-              );
-              if (result) {
-                onWorkspaceChange(result.workspace);
-                setPendingKernelProposal(null);
-              }
+              await approvePendingProposal(proposalId);
             }}
             onReject={async (proposalId) => {
-              const result = await execute(
-                `memory-reject-${proposalId}`,
-                () => schedioApi.rejectMemoryMutation(automation.id, proposalId),
-                "변경 제안을 거절했습니다.",
-              );
-              if (result) {
-                setPendingKernelProposal(null);
-                await onRefresh();
-              }
+              await rejectPendingProposal(proposalId);
             }}
             onRestore={async (version) => {
               const proposal = await execute(
@@ -714,6 +741,9 @@ function MemoryTab({
                 const evidenceText = String(data.get("evidenceRequirements") ?? "[]").trim() || "[]";
                 const evidenceRequirements = JSON.parse(evidenceText) as NonNullable<PreviewDomainChangeInput["evidenceRequirements"]>;
                 if (!Array.isArray(evidenceRequirements)) throw new Error("근거 요구사항은 JSON 배열이어야 합니다.");
+                const feedbackText = String(data.get("feedbackMappings") ?? "[]").trim() || "[]";
+                const feedbackMappings = JSON.parse(feedbackText) as NonNullable<PreviewDomainChangeInput["feedbackMappings"]>;
+                if (!Array.isArray(feedbackMappings)) throw new Error("피드백 mapping은 JSON 배열이어야 합니다.");
                 await onPreviewDomain({
                   kind: String(data.get("kind")) as PreviewDomainChangeInput["kind"],
                   packId: String(data.get("packId")),
@@ -729,6 +759,7 @@ function MemoryTab({
                     .filter(Boolean),
                   validationRules,
                   evidenceRequirements,
+                  feedbackMappings,
                   migrationOperations,
                   changeReason: String(data.get("changeReason") ?? ""),
                 });
@@ -791,6 +822,7 @@ function MemoryTab({
                 setValue("dataRequirements", pack.dataRequirements.join("\n"));
                 setValue("evidenceRequirements", JSON.stringify(pack.evidenceRequirements, null, 2));
                 setValue("validationRules", "[]");
+                setValue("feedbackMappings", "[]");
                 setFormError("");
               }}
             >사전 정의 Pack을 사용자 정의형으로 복제</button>
@@ -843,6 +875,8 @@ function MemoryTab({
             <label><span>데이터 요구사항</span><textarea name="dataRequirements" rows={2} defaultValue={workspace.domainDefinition.dataRequirements.join("\n")} /></label>
             <label><span>선언형 검증 규칙</span><textarea name="validationRules" rows={5} defaultValue={JSON.stringify(workspace.domainDefinition.validationRules, null, 2)} aria-describedby="validation-rules-help" /></label>
             <p className="field-help" id="validation-rules-help">임의 코드는 실행하지 않습니다. required, equals, not_equals, contains 연산자만 지원합니다.</p>
+            <label><span>선언형 피드백 mapping</span><textarea name="feedbackMappings" rows={7} defaultValue={JSON.stringify(workspace.domainDefinition.feedbackMappings, null, 2)} aria-describedby="feedback-mappings-help" /></label>
+            <p className="field-help" id="feedback-mappings-help">create 연산과 허용된 placeholder만 사용합니다. 임의 표현식이나 서버 코드는 실행하지 않습니다.</p>
             <label><span>레코드 마이그레이션 작업</span><textarea name="migrationOperations" rows={4} defaultValue="[]" aria-describedby="migration-help" /></label>
             <p className="field-help" id="migration-help">새 스키마와 충돌하는 레코드가 있을 때만 범용 mutation 작업 배열을 입력합니다.</p>
             <label><span>변경 이유</span><input name="changeReason" required placeholder="새 계약이 필요한 이유" /></label>

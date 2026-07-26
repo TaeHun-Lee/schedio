@@ -1,10 +1,11 @@
 import {
   projectMemoryRecords,
   reduceMemory,
+  validateJsonSchema,
   validateMemoryRecord,
 } from "../memoryKernel.ts";
 import type { DomainPack } from "../domainRegistry.ts";
-import type { JsonSchema } from "@/types/domain";
+import type { JsonSchema, JsonValue } from "@/types/domain";
 
 const memorySchema: JsonSchema = {
   type: "object",
@@ -46,6 +47,19 @@ const memorySchema: JsonSchema = {
   }],
 };
 
+const feedbackInputSchema: JsonSchema = {
+  type: "object",
+  required: ["symbol", "side", "quantity", "price", "executedAt"],
+  properties: {
+    symbol: { type: "string", minLength: 1, maxLength: 24 },
+    side: { type: "string", enum: ["buy", "sell"] },
+    quantity: { type: "number", exclusiveMinimum: 0 },
+    price: { type: "number", minimum: 0 },
+    executedAt: { type: "string", minLength: 1, maxLength: 64 },
+  },
+  additionalProperties: false,
+};
+
 export const portfolioTrackerPack: DomainPack = {
   id: "portfolio-tracker",
   manifest: {
@@ -53,12 +67,30 @@ export const portfolioTrackerPack: DomainPack = {
     version: "1.0.0",
     contractVersion: "1.0",
     implementationDigest: "sha256:cd8ca9de05056c81f19c36279e225b0baeb8b4bf950f18eb6a5f10c36bcf1be8",
-    capabilities: ["validator", "reducer", "projector", "input_adapter"],
+    capabilities: ["validator", "reducer", "projector", "input_adapter", "feedback_adapter"],
   },
   name: "포트폴리오 추적",
   description: "거래·포지션·제약 조건을 범용 메모리 레코드로 관리하는 사전 정의 pack입니다.",
   kind: "predefined",
   memorySchema,
+  feedbackInputSchema,
+  sampleMemoryOperations: [{
+    operation: "create",
+    namespace: "portfolio",
+    recordType: "transaction",
+    key: "sample-transaction",
+    label: "샘플 매수",
+    value: {
+      symbol: "EXAMPLE",
+      side: "buy",
+      quantity: 1,
+      price: 100,
+      executedAt: "2026-07-27T09:00:00+09:00",
+    },
+    managementState: "tracking",
+    priority: 70,
+    tags: ["sample"],
+  }],
   dataRequirements: ["portfolio_state", "market_context"],
   evidenceRequirements: [{
     id: "runtime-variables",
@@ -83,5 +115,34 @@ export const portfolioTrackerPack: DomainPack = {
       value,
       capturedAt,
     }));
+  },
+  feedbackAdapter({ feedback, context }) {
+    if (feedback.mode !== "structured") {
+      throw new Error("포트폴리오 구조화 피드백 형식이 필요합니다.");
+    }
+    const issues = validateJsonSchema(feedback.input, feedbackInputSchema);
+    if (issues.length) {
+      throw new Error(issues.map((issue) => `${issue.path || "/"}: ${issue.message}`).join("\n"));
+    }
+    const transaction = feedback.input as Record<string, JsonValue>;
+    const symbol = String(transaction.symbol).trim().toUpperCase();
+    return {
+      normalizedFeedback: {
+        mode: "structured",
+        adapter: "portfolio-tracker",
+        input: transaction,
+      },
+      operations: [{
+        operation: "create",
+        namespace: "portfolio",
+        recordType: "transaction",
+        key: `transaction-${context.createKey()}`,
+        label: `${symbol} ${transaction.side === "buy" ? "매수" : "매도"}`,
+        value: { ...transaction, symbol },
+        managementState: "tracking",
+        priority: 70,
+        tags: ["transaction"],
+      }],
+    };
   },
 };

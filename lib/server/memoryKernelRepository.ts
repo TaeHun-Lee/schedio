@@ -19,6 +19,11 @@ import {
 import { listDomainPacks, resolveDomainPack } from "@/lib/domainRegistry";
 import { validateEvidenceRequirements } from "@/lib/evidenceFabric";
 import {
+  adaptGenericFeedback,
+  applyDeclarativeFeedbackMapping,
+  validateDeclarativeFeedbackMappings,
+} from "@/lib/feedbackContract";
+import {
   legacyMemoryEventToKernel,
   legacyMemoryItemToRecord,
   memoryRecordToLegacyItem,
@@ -36,10 +41,13 @@ import type { RequestActor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
 import type {
   CreateAutomationInput,
+  ExecutionRun,
+  FeedbackSubmission,
   LegacyMemoryEvent,
   MemoryItem,
   PreviewDomainChangeInput,
   PreviewMemoryMutationInput,
+  StructuredResult,
 } from "@/types/automation";
 import type {
   DeclarativeValidationRule,
@@ -168,6 +176,7 @@ export function mapDomainDefinitionVersion(
     dataRequirements: row.dataRequirementsJson,
     evidenceRequirements: row.evidenceRequirementsJson,
     validationRules: row.validationRulesJson,
+    feedbackMappings: row.feedbackMappingsJson,
     previousVersionId: row.previousVersionId ?? undefined,
     createdById: row.createdById,
     createdAt: row.createdAt,
@@ -191,6 +200,8 @@ export function mapMemoryMutationProposal(
     source: row.source,
     runId: row.runId ?? undefined,
     resultItemId: row.resultItemId ?? undefined,
+    feedback: row.feedbackJson ?? undefined,
+    evidenceIds: row.evidenceIdsJson,
     proposedById: row.proposedById,
     resolvedById: row.resolvedById ?? undefined,
     createdAt: row.createdAt,
@@ -303,6 +314,15 @@ export function draftInitialMemoryKernel(input: {
       400,
     );
   }
+  const feedbackMappings = requested?.feedbackMappings ?? [];
+  const feedbackMappingIssues = validateDeclarativeFeedbackMappings(feedbackMappings);
+  if (feedbackMappingIssues.length) {
+    throw new AppError(
+      "DOMAIN_FEEDBACK_MAPPING_INVALID",
+      feedbackMappingIssues.map((issue) => `${issue.path}: ${issue.message}`).join("\n"),
+      400,
+    );
+  }
   const evidenceRequirements = requested?.evidenceRequirements ?? pack.evidenceRequirements;
   const evidenceRequirementIssues = validateEvidenceRequirements(evidenceRequirements);
   if (evidenceRequirementIssues.length) {
@@ -342,6 +362,7 @@ export function draftInitialMemoryKernel(input: {
       : requested?.dataRequirements ?? pack.dataRequirements)],
     evidenceRequirements,
     validationRules,
+    feedbackMappings,
     createdById: input.actor.ownerId,
     createdAt: input.now,
   };
@@ -432,9 +453,9 @@ export function initialMemoryKernelStatements(
         id, automation_id, version, kind, pack_id, pack_version,
         pack_contract_version, pack_implementation_digest, name, description,
         memory_schema_version, report_schema_json, prompt_fragment,
-        data_requirements_json, evidence_requirements_json, validation_rules_json, previous_version_id,
-        created_by_id, created_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        data_requirements_json, evidence_requirements_json, validation_rules_json,
+        feedback_mappings_json, previous_version_id, created_by_id, created_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(
       draft.domain.id,
       draft.domain.automationId,
@@ -452,6 +473,7 @@ export function initialMemoryKernelStatements(
       JSON.stringify(draft.domain.dataRequirements),
       JSON.stringify(draft.domain.evidenceRequirements),
       JSON.stringify(draft.domain.validationRules),
+      JSON.stringify(draft.domain.feedbackMappings),
       null,
       draft.domain.createdById,
       draft.domain.createdAt,
@@ -658,6 +680,7 @@ export async function loadMemoryKernel(
         dataRequirements: [],
         evidenceRequirements: [],
         validationRules: [],
+        feedbackMappings: [],
         createdById: automationRow.ownerId,
         createdAt: fallbackCreatedAt,
       }];
@@ -817,6 +840,8 @@ export async function previewMemoryMutation(
     source: input.source ?? "user",
     runId: input.runId,
     resultItemId: input.resultItemId,
+    feedback: input.feedback,
+    evidenceIds: input.evidenceIds ?? [],
     proposedById: actor.ownerId,
     createdAt: now,
     expiresAt: proposalExpiresAt(now),
@@ -834,11 +859,189 @@ export async function previewMemoryMutation(
     source: proposal.source,
     runId: proposal.runId ?? null,
     resultItemId: proposal.resultItemId ?? null,
+    feedbackJson: proposal.feedback ?? null,
+    evidenceIdsJson: proposal.evidenceIds,
     proposedById: proposal.proposedById,
     createdAt: now,
     expiresAt: proposal.expiresAt,
   });
   return proposal;
+}
+
+export async function previewRunFeedback(
+  actor: RequestActor,
+  run: ExecutionRun,
+  feedback: FeedbackSubmission,
+) {
+  if (!run.artifact || !["succeeded", "review_required"].includes(run.status)) {
+    throw new AppError("RUN_RESULT_REQUIRED", "완료된 실행 결과에만 피드백을 등록할 수 있습니다.", 409);
+  }
+  const automationRow = await ownedAutomation(actor, run.automationId);
+  const kernel = await loadMemoryKernel(automationRow);
+  const resultItemId = feedback.resultItemId;
+  if (resultItemId) {
+    const result = run.artifact.structuredResult;
+    const knownIds = new Set([
+      ...result.changes.map((item) => item.id),
+      ...result.findings.map((item) => item.id),
+      ...result.actionItems.map((item) => item.id),
+      ...result.nextRunSuggestions.map((item) => item.id),
+    ]);
+    if (!knownIds.has(resultItemId)) {
+      throw new AppError("RESULT_ITEM_NOT_FOUND", "이 실행에 속한 결과 항목을 찾을 수 없습니다.", 400);
+    }
+  }
+  const context = {
+    runId: run.id,
+    resultItemId,
+    capturedAt: new Date().toISOString(),
+    createKey: () => crypto.randomUUID(),
+  };
+  const pack = resolveDomainPack(kernel.domainDefinition.packId);
+  let adapted;
+  try {
+    if (feedback.mode === "structured") {
+      const mapping = feedback.mappingId
+        ? kernel.domainDefinition.feedbackMappings.find((item) => item.id === feedback.mappingId)
+        : undefined;
+      if (feedback.mappingId && !mapping) {
+        throw new Error("선택한 선언형 피드백 mapping을 찾을 수 없습니다.");
+      }
+      adapted = mapping
+        ? applyDeclarativeFeedbackMapping(mapping, feedback.input, context)
+        : pack.feedbackAdapter
+          ? pack.feedbackAdapter({ feedback, context })
+          : adaptGenericFeedback(feedback, context);
+    } else {
+      adapted = adaptGenericFeedback(feedback, context);
+    }
+  } catch (error) {
+    throw kernelError(error, "피드백을 메모리 변경으로 변환하지 못했습니다.");
+  }
+  const evidenceIds = [...new Set(run.artifact.structuredResult.claims.flatMap((claim) => claim.evidenceIds))];
+  return previewMemoryMutation(actor, run.automationId, {
+    expectedRevision: automationRow.revision,
+    expectedMemoryVersion: automationRow.memoryVersion,
+    expectedSchemaVersion: automationRow.memorySchemaVersion,
+    operations: adapted.operations,
+    source: "user",
+    runId: run.id,
+    resultItemId,
+    feedback: adapted.normalizedFeedback,
+    evidenceIds,
+  });
+}
+
+export async function persistResultSuggestionProposals(input: {
+  actor: RequestActor;
+  automationRow: typeof automations.$inferSelect;
+  run: Pick<ExecutionRun, "id" | "memoryVersion" | "memorySchemaVersion" | "domainDefinitionVersion">;
+  result: StructuredResult;
+  memorySnapshot: MemorySnapshot;
+  memorySchema: MemorySchemaVersion;
+  domainDefinition: DomainDefinitionVersion;
+}) {
+  const now = new Date().toISOString();
+  const staleReasons = [
+    input.automationRow.memoryVersion !== input.run.memoryVersion
+      ? `실행 Memory v${input.run.memoryVersion}, 현재 v${input.automationRow.memoryVersion}`
+      : "",
+    input.automationRow.memorySchemaVersion !== input.run.memorySchemaVersion
+      ? `실행 Schema v${input.run.memorySchemaVersion}, 현재 v${input.automationRow.memorySchemaVersion}`
+      : "",
+    input.automationRow.domainDefinitionVersion !== input.run.domainDefinitionVersion
+      ? `실행 Domain v${input.run.domainDefinitionVersion}, 현재 v${input.automationRow.domainDefinitionVersion}`
+      : "",
+  ].filter(Boolean);
+  const status = staleReasons.length ? "conflicted" as const : "pending" as const;
+  const evidenceIds = [...new Set(input.result.claims.flatMap((claim) => claim.evidenceIds))];
+  const proposals: MemoryMutationProposal[] = [];
+  const failures: Array<{ resultItemId: string; reason: string }> = [];
+
+  for (const suggestion of input.result.nextRunSuggestions) {
+    try {
+      const operations: MemoryMutationOperation[] = [{
+        operation: "patch",
+        recordId: suggestion.memoryRecordId,
+        patch: [{ op: "replace", path: "/managementState", value: suggestion.recommendedStatus }],
+      }];
+      const reduced = reduceWithDefinition({
+        automationRow: { ...input.automationRow, domainPackId: input.domainDefinition.packId },
+        records: input.memorySnapshot.records,
+        operations,
+        schema: input.memorySchema,
+        actorId: input.actor.ownerId,
+        now,
+        source: "result_suggestion",
+        runId: input.run.id,
+        validationRules: input.domainDefinition.validationRules,
+      });
+      const preview = createMutationPreview(input.memorySnapshot.records, reduced.records);
+      preview.warnings.push(...reduced.warnings);
+      if (preview.summary === "실질적인 변경 없음") continue;
+      const proposal: MemoryMutationProposal = {
+        id: kernelId("memory-proposal"),
+        automationId: input.automationRow.id,
+        proposalType: "records",
+        status,
+        expectedRevision: input.automationRow.revision,
+        expectedMemoryVersion: input.run.memoryVersion,
+        expectedSchemaVersion: input.run.memorySchemaVersion,
+        operations,
+        preview,
+        source: "result_suggestion",
+        runId: input.run.id,
+        resultItemId: suggestion.id,
+        feedback: {
+          kind: "result_suggestion",
+          subject: suggestion.subject,
+          rationale: suggestion.rationale,
+          recommendedStatus: suggestion.recommendedStatus,
+        },
+        evidenceIds,
+        proposedById: input.actor.ownerId,
+        createdAt: now,
+        resolvedAt: status === "conflicted" ? now : undefined,
+        expiresAt: proposalExpiresAt(now),
+        conflictReason: staleReasons.length
+          ? `실행 완료 후 기준 버전이 변경되었습니다: ${staleReasons.join(" · ")}`
+          : undefined,
+      };
+      await getDb().insert(memoryMutationProposals).values({
+        id: proposal.id,
+        automationId: proposal.automationId,
+        proposalType: proposal.proposalType,
+        status: proposal.status,
+        expectedRevision: proposal.expectedRevision,
+        expectedMemoryVersion: proposal.expectedMemoryVersion,
+        expectedSchemaVersion: proposal.expectedSchemaVersion,
+        operationsJson: proposal.operations,
+        previewJson: proposal.preview,
+        source: proposal.source,
+        runId: proposal.runId,
+        resultItemId: proposal.resultItemId,
+        feedbackJson: proposal.feedback,
+        evidenceIdsJson: proposal.evidenceIds,
+        proposedById: proposal.proposedById,
+        createdAt: proposal.createdAt,
+        resolvedAt: proposal.resolvedAt ?? null,
+        expiresAt: proposal.expiresAt,
+        conflictReason: proposal.conflictReason ?? null,
+      }).onConflictDoNothing();
+      const rows = await getDb().select().from(memoryMutationProposals).where(and(
+        eq(memoryMutationProposals.runId, input.run.id),
+        eq(memoryMutationProposals.resultItemId, suggestion.id),
+        eq(memoryMutationProposals.source, "result_suggestion"),
+      )).limit(1);
+      if (rows[0]) proposals.push(mapMemoryMutationProposal(rows[0]));
+    } catch (error) {
+      failures.push({
+        resultItemId: suggestion.id,
+        reason: error instanceof Error ? error.message.slice(0, 500) : "RESULT_PROPOSAL_INVALID",
+      });
+    }
+  }
+  return { proposals, failures };
 }
 
 function parseDomainInput(input: PreviewDomainChangeInput) {
@@ -897,6 +1100,15 @@ function parseDomainInput(input: PreviewDomainChangeInput) {
       400,
     );
   }
+  const feedbackMappings = Array.isArray(input.feedbackMappings) ? input.feedbackMappings : [];
+  const feedbackMappingIssues = validateDeclarativeFeedbackMappings(feedbackMappings);
+  if (feedbackMappingIssues.length) {
+    throw new AppError(
+      "DOMAIN_FEEDBACK_MAPPING_INVALID",
+      feedbackMappingIssues.map((issue) => `${issue.path}: ${issue.message}`).join("\n"),
+      400,
+    );
+  }
   const name = typeof input.name === "string" ? input.name.trim() : "";
   if (!name || name.length > 120) throw new AppError("VALIDATION_ERROR", "도메인 이름은 1~120자여야 합니다.", 400);
   const description = typeof input.description === "string" ? input.description.trim() : "";
@@ -933,6 +1145,7 @@ function parseDomainInput(input: PreviewDomainChangeInput) {
     promptFragment: promptFragment || undefined,
     dataRequirements,
     validationRules,
+    feedbackMappings,
     evidenceRequirements,
     changeReason,
   };
@@ -955,6 +1168,7 @@ export async function previewDomainChange(
     promptFragment,
     dataRequirements,
     validationRules,
+    feedbackMappings,
     evidenceRequirements,
     changeReason,
   } = parseDomainInput(input);
@@ -1023,11 +1237,13 @@ export async function previewDomainChange(
       dataRequirements,
       evidenceRequirements,
       validationRules,
+      feedbackMappings,
       memorySchemaMode,
       memorySchema: schema,
       changeReason,
     },
     source: "user",
+    evidenceIds: [],
     proposedById: actor.ownerId,
     createdAt: now,
     expiresAt: proposalExpiresAt(now),
@@ -1045,6 +1261,7 @@ export async function previewDomainChange(
     proposedDomainJson: proposal.proposedDomainDefinition,
     source: proposal.source,
     proposedById: proposal.proposedById,
+    evidenceIdsJson: proposal.evidenceIds,
     createdAt: now,
     expiresAt: proposal.expiresAt,
   });
@@ -1099,10 +1316,12 @@ function mutationStatements(input: {
   domainDefinitionVersion: number;
   actor: RequestActor;
   now: string;
+  additionalEventIds?: string[];
 }) {
   const beforeById = new Map(input.before.map((record) => [record.id, record]));
   const afterById = new Map(input.after.map((record) => [record.id, record]));
   const statements: D1PreparedStatement[] = [];
+  const recordEventIds: string[] = [];
   for (const before of input.before) {
     if (!afterById.has(before.id)) {
       statements.push(input.d1.prepare(
@@ -1131,13 +1350,15 @@ function mutationStatements(input: {
         : after
           ? "create"
           : "remove";
+    const eventId = kernelId("memory-event");
+    recordEventIds.push(eventId);
     statements.push(input.d1.prepare(
       `INSERT INTO memory_record_events (
         id, automation_id, memory_record_id, proposal_id, event_type,
         before_json, after_json, schema_version, source, actor_id, created_at
       ) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(
-      kernelId("memory-event"),
+      eventId,
       input.automationRow.id,
       id,
       input.proposal.id,
@@ -1151,6 +1372,18 @@ function mutationStatements(input: {
     ));
   }
   const nextMemoryVersion = input.automationRow.memoryVersion + 1;
+  const userUpdateId = kernelId("user-update");
+  const action = input.proposal.source === "result_suggestion"
+    ? "approve_proposal"
+    : input.proposal.feedback
+      ? "feedback"
+      : input.proposal.operations.length === 1
+        ? input.proposal.operations[0].operation === "create"
+          ? "create"
+          : input.proposal.operations[0].operation === "remove"
+            ? "remove"
+            : "patch"
+        : "approve_proposal";
   statements.push(
     input.d1.prepare(
       `INSERT INTO memory_snapshots (
@@ -1184,14 +1417,20 @@ function mutationStatements(input: {
         memory_event_id, actor_id, created_at
       ) VALUES (?,?,?,?,?,?,?,?,?)`,
     ).bind(
-      kernelId("user-update"),
+      userUpdateId,
       input.automationRow.id,
       input.proposal.runId ?? null,
       input.proposal.resultItemId ?? null,
-      "note",
+      action,
       JSON.stringify({
         proposalId: input.proposal.id,
         summary: input.proposal.preview.summary,
+        feedback: input.proposal.feedback ?? null,
+        operations: input.proposal.operations,
+        source: input.proposal.source,
+        runId: input.proposal.runId ?? null,
+        resultItemId: input.proposal.resultItemId ?? null,
+        evidenceIds: input.proposal.evidenceIds,
       }),
       null,
       input.actor.ownerId,
@@ -1207,6 +1446,13 @@ function mutationStatements(input: {
       metadata: { proposalType: input.proposal.proposalType },
     }),
   );
+  for (const eventId of [...recordEventIds, ...(input.additionalEventIds ?? [])]) {
+    statements.push(input.d1.prepare(
+      `INSERT INTO user_update_memory_record_events (
+        user_update_id, memory_record_event_id, created_at
+      ) VALUES (?,?,?)`,
+    ).bind(userUpdateId, eventId, input.now));
+  }
   return statements;
 }
 
@@ -1300,6 +1546,7 @@ async function approveDomainProposal(input: {
     dataRequirements: proposed.dataRequirements,
     evidenceRequirements: proposed.evidenceRequirements,
     validationRules: proposed.validationRules,
+    feedbackMappings: proposed.feedbackMappings,
     previousVersionId: kernel.domainDefinition.id,
     createdById: input.actor.ownerId,
     createdAt: now,
@@ -1327,6 +1574,7 @@ async function approveDomainProposal(input: {
     : reduced.records;
   const d1 = getD1();
   const changesMemory = schemaChanged || input.proposal.operations.length > 0;
+  const domainEventId = kernelId("memory-event");
   const statements = changesMemory
     ? mutationStatements({
         d1,
@@ -1338,6 +1586,7 @@ async function approveDomainProposal(input: {
         domainDefinitionVersion: nextDomainVersion,
         actor: input.actor,
         now,
+        additionalEventIds: [domainEventId],
       })
     : [];
   const definitionStatements: D1PreparedStatement[] = [];
@@ -1365,9 +1614,9 @@ async function approveDomainProposal(input: {
         id, automation_id, version, kind, pack_id, pack_version,
         pack_contract_version, pack_implementation_digest, name, description,
         memory_schema_version, report_schema_json, prompt_fragment,
-        data_requirements_json, evidence_requirements_json, validation_rules_json, previous_version_id,
-        created_by_id, created_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        data_requirements_json, evidence_requirements_json, validation_rules_json,
+        feedback_mappings_json, previous_version_id, created_by_id, created_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(
       nextDomain.id,
       nextDomain.automationId,
@@ -1385,6 +1634,7 @@ async function approveDomainProposal(input: {
       JSON.stringify(nextDomain.dataRequirements),
       JSON.stringify(nextDomain.evidenceRequirements),
       JSON.stringify(nextDomain.validationRules),
+      JSON.stringify(nextDomain.feedbackMappings),
       nextDomain.previousVersionId ?? null,
       nextDomain.createdById,
       nextDomain.createdAt,
@@ -1395,7 +1645,7 @@ async function approveDomainProposal(input: {
         before_json, after_json, schema_version, source, actor_id, created_at
       ) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(
-      kernelId("memory-event"),
+      domainEventId,
       input.automationRow.id,
       null,
       input.proposal.id,
@@ -1410,12 +1660,39 @@ async function approveDomainProposal(input: {
   );
   statements.unshift(...definitionStatements);
   if (!changesMemory) {
+    const userUpdateId = kernelId("user-update");
     statements.push(
       d1.prepare(
         `UPDATE memory_mutation_proposals
          SET status = 'approved', resolved_by_id = ?, resolved_at = ?
          WHERE id = ? AND automation_id = ? AND status = 'applying'`,
       ).bind(input.actor.ownerId, now, input.proposal.id, input.automationRow.id),
+      d1.prepare(
+        `INSERT INTO user_updates (
+          id, automation_id, run_id, result_item_id, action, value_json,
+          memory_event_id, actor_id, created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?)`,
+      ).bind(
+        userUpdateId,
+        input.automationRow.id,
+        input.proposal.runId ?? null,
+        input.proposal.resultItemId ?? null,
+        "approve_proposal",
+        JSON.stringify({
+          proposalId: input.proposal.id,
+          summary: input.proposal.preview.summary,
+          operations: input.proposal.operations,
+          source: input.proposal.source,
+        }),
+        null,
+        input.actor.ownerId,
+        now,
+      ),
+      d1.prepare(
+        `INSERT INTO user_update_memory_record_events (
+          user_update_id, memory_record_event_id, created_at
+        ) VALUES (?,?,?)`,
+      ).bind(userUpdateId, domainEventId, now),
       proposalAuditStatement({
         d1,
         actor: input.actor,

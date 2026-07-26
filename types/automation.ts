@@ -255,13 +255,20 @@ export interface UserUpdate {
   action:
     | "track"
     | "prioritize"
+    | "progress"
     | "resolve"
     | "block"
     | "ignore"
     | "note"
-    | "prompt_change";
+    | "prompt_change"
+    | "feedback"
+    | "create"
+    | "patch"
+    | "remove"
+    | "approve_proposal";
   value?: unknown;
   memoryEventId?: string;
+  memoryRecordEventIds: string[];
   actorId: string;
   createdAt: string;
 }
@@ -349,6 +356,7 @@ export interface CreateAutomationInput {
     dataRequirements?: string[];
     evidenceRequirements?: EvidenceRequirement[];
     validationRules?: DeclarativeValidationRule[];
+    feedbackMappings?: DeclarativeFeedbackMapping[];
   };
   initialMemoryRecords?: Array<{
     namespace: string;
@@ -378,7 +386,40 @@ export interface PreviewMemoryMutationInput {
   source?: "user" | "result_suggestion";
   runId?: string;
   resultItemId?: string;
+  feedback?: JsonValue;
+  evidenceIds?: string[];
 }
+
+export type FeedbackSubmission =
+  | {
+      mode: "free_text";
+      text: string;
+      resultItemId?: string;
+    }
+  | {
+      mode: "status_note";
+      targetRecordId: string;
+      managementState?: MemoryManagementState;
+      managementNote?: string;
+      resultItemId?: string;
+    }
+  | {
+      mode: "patch_record";
+      targetRecordId: string;
+      patch: MemoryMutationOperation["patch"];
+      resultItemId?: string;
+    }
+  | {
+      mode: "create_record";
+      record: Omit<MemoryMutationOperation, "operation" | "recordId" | "patch">;
+      resultItemId?: string;
+    }
+  | {
+      mode: "structured";
+      mappingId?: string;
+      input: JsonValue;
+      resultItemId?: string;
+    };
 
 export interface PreviewDomainChangeInput {
   expectedRevision: number;
@@ -395,6 +436,7 @@ export interface PreviewDomainChangeInput {
   dataRequirements?: string[];
   evidenceRequirements?: EvidenceRequirement[];
   validationRules?: DeclarativeValidationRule[];
+  feedbackMappings?: DeclarativeFeedbackMapping[];
   migrationOperations?: MemoryMutationOperation[];
   changeReason: string;
 }
@@ -440,6 +482,7 @@ export interface ApiErrorPayload {
   };
 }
 import type {
+  DeclarativeFeedbackMapping,
   DeclarativeValidationRule,
   DomainDefinitionVersion,
   DomainPackDescriptor,
@@ -459,6 +502,7 @@ import type {
 import type { ReportValidationSummary } from "./platform";
 
 export type {
+  DeclarativeFeedbackMapping,
   DeclarativeValidationRule,
   DomainDefinitionVersion,
   DomainPackDescriptor,

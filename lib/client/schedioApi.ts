@@ -4,7 +4,9 @@ import type {
   AutomationWorkspacePayload,
   CreateAutomationInput,
   DashboardPayload,
+  DomainPackDescriptor,
   ExecutionRun,
+  FeedbackSubmission,
   MemoryStatus,
   MemoryMutationProposal,
   PreviewDomainChangeInput,
@@ -62,6 +64,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const schedioApi = {
+  domainPacks() {
+    return api<{ domainPacks: DomainPackDescriptor[] }>("/api/domain-packs");
+  },
   approvals() {
     return api<{ items: ApprovalInboxItem[] }>("/api/approvals");
   },
@@ -136,6 +141,14 @@ export const schedioApi = {
       nextRunAt: string;
       compiledPrompt: string;
       scheduleLabel: string;
+      domainDefinition: AutomationWorkspacePayload["domainDefinition"];
+      memorySchema: AutomationWorkspacePayload["memorySchema"];
+      initialMemorySnapshot: AutomationWorkspacePayload["memorySnapshots"][number];
+      validation: {
+        valid: boolean;
+        recordCount: number;
+        schemaMode: "schemaless" | "json_schema";
+      };
     }>("/api/automations/preview", {
       method: "POST",
       body: JSON.stringify(input),
@@ -216,6 +229,7 @@ export const schedioApi = {
     );
   },
 
+  /** @deprecated Import/legacy clients only. Product UI uses previewRunFeedback. */
   updateMemory(id: string, input: {
     expectedRevision: number;
     expectedMemoryVersion: number;
@@ -248,6 +262,13 @@ export const schedioApi = {
   previewMemoryMutation(id: string, input: PreviewMemoryMutationInput) {
     return api<MemoryMutationProposal>(
       `/api/automations/${id}/memory-mutations/preview`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  previewRunFeedback(runId: string, input: FeedbackSubmission) {
+    return api<MemoryMutationProposal>(
+      `/api/runs/${runId}/feedback/preview`,
       { method: "POST", body: JSON.stringify(input) },
     );
   },

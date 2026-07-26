@@ -15,6 +15,7 @@ import type {
   StructuredResult,
 } from "@/types/automation";
 import type {
+  DeclarativeFeedbackMapping,
   DeclarativeValidationRule,
   EvidenceItem,
   EvidenceRequirement,
@@ -147,6 +148,10 @@ export const domainDefinitionVersions = sqliteTable("domain_definition_versions"
   validationRulesJson: text("validation_rules_json", { mode: "json" })
     .$type<DeclarativeValidationRule[]>()
     .notNull(),
+  feedbackMappingsJson: text("feedback_mappings_json", { mode: "json" })
+    .$type<DeclarativeFeedbackMapping[]>()
+    .notNull()
+    .default(sql`'[]'`),
   previousVersionId: text("previous_version_id"),
   createdById: text("created_by_id").notNull(),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
@@ -231,6 +236,11 @@ export const memoryMutationProposals = sqliteTable("memory_mutation_proposals", 
   }).notNull(),
   runId: text("run_id"),
   resultItemId: text("result_item_id"),
+  feedbackJson: text("feedback_json", { mode: "json" }).$type<JsonValue>(),
+  evidenceIdsJson: text("evidence_ids_json", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'`),
   proposedById: text("proposed_by_id").notNull(),
   resolvedById: text("resolved_by_id"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
@@ -247,6 +257,9 @@ export const memoryMutationProposals = sqliteTable("memory_mutation_proposals", 
   uniqueIndex("memory_mutation_proposals_one_applying_idx")
     .on(table.automationId)
     .where(sql`${table.status} = 'applying'`),
+  uniqueIndex("memory_mutation_proposals_result_candidate_idx")
+    .on(table.runId, table.resultItemId, table.source)
+    .where(sql`${table.source} = 'result_suggestion' AND ${table.runId} IS NOT NULL AND ${table.resultItemId} IS NOT NULL`),
 ]);
 
 export const memoryRecordEvents = sqliteTable("memory_record_events", {
@@ -473,11 +486,17 @@ export const userUpdates = sqliteTable("user_updates", {
     enum: [
       "track",
       "prioritize",
+      "progress",
       "resolve",
       "block",
       "ignore",
       "note",
       "prompt_change",
+      "feedback",
+      "create",
+      "patch",
+      "remove",
+      "approve_proposal",
     ],
   }).notNull(),
   valueJson: text("value_json", { mode: "json" }).$type<unknown>(),
@@ -486,6 +505,22 @@ export const userUpdates = sqliteTable("user_updates", {
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
   index("user_updates_automation_time_idx").on(table.automationId, table.createdAt),
+]);
+
+export const userUpdateMemoryRecordEvents = sqliteTable("user_update_memory_record_events", {
+  userUpdateId: text("user_update_id")
+    .notNull()
+    .references(() => userUpdates.id),
+  memoryRecordEventId: text("memory_record_event_id")
+    .notNull()
+    .references(() => memoryRecordEvents.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("user_update_memory_record_events_identity_idx").on(
+    table.userUpdateId,
+    table.memoryRecordEventId,
+  ),
+  index("user_update_memory_record_events_event_idx").on(table.memoryRecordEventId),
 ]);
 
 export const attentionItems = sqliteTable("attention_items", {

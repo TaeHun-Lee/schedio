@@ -24,6 +24,7 @@ import {
   replayScenarios,
   resultArtifacts,
   runIntents,
+  userUpdateMemoryRecordEvents,
   userUpdates,
 } from "@/db/schema";
 import type { RequestActor } from "@/lib/server/auth";
@@ -210,6 +211,11 @@ export async function exportAutomationData(
       .where(eq(evaluationSuites.automationId, automationId)),
   ]);
   const runIds = runs.map((run) => run.id);
+  const updateIds = updates.map((update) => update.id);
+  const updateEventLinks = updateIds.length
+    ? await db.select().from(userUpdateMemoryRecordEvents)
+        .where(inArray(userUpdateMemoryRecordEvents.userUpdateId, updateIds))
+    : [];
   const artifacts = runIds.length
     ? await db.select().from(resultArtifacts)
         .where(inArray(resultArtifacts.runId, runIds))
@@ -244,7 +250,7 @@ export async function exportAutomationData(
   }));
 
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     exportedAt: new Date().toISOString(),
     retentionPolicy: DATA_RETENTION_POLICY,
     automation,
@@ -261,6 +267,7 @@ export async function exportAutomationData(
     evidenceSnapshots: evidence,
     resultArtifacts: exportedArtifacts,
     userUpdates: updates,
+    userUpdateMemoryRecordEvents: updateEventLinks,
     attentionItems: attention,
     operationEvents: operations,
     automationTriggers: triggers,
@@ -406,6 +413,10 @@ export async function deleteAutomationPermanently(
     ).bind(automationId),
     d1.prepare("DELETE FROM replay_scenarios WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM execution_checkpoints WHERE automation_id = ?").bind(automationId),
+    d1.prepare(
+      `DELETE FROM user_update_memory_record_events
+       WHERE user_update_id IN (SELECT id FROM user_updates WHERE automation_id = ?)`,
+    ).bind(automationId),
     d1.prepare("DELETE FROM user_updates WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM attention_items WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM evidence_snapshots WHERE automation_id = ?").bind(automationId),

@@ -5,6 +5,7 @@ import { applyMemoryChange } from "@/lib/server/schedioRepository";
 import { readJson } from "@/lib/server/validation";
 import type { MemoryStatus } from "@/types/automation";
 
+/** @deprecated Compatibility adapter. Product UI must use run feedback preview + approve. */
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },

@@ -13,6 +13,7 @@ const statuses = new Set<MemoryStatus>([
   "ignored",
 ]);
 
+/** @deprecated Compatibility adapter. Product UI must use proposal preview + approve. */
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },

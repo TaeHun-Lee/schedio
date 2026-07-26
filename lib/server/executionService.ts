@@ -15,6 +15,8 @@ import {
   domainDefinitionVersions,
   evidenceSnapshots,
   executionRuns,
+  memorySchemaVersions,
+  memoryMutationProposals,
   memorySnapshots,
   promptVersions,
   replayScenarios,
@@ -35,7 +37,9 @@ import { deliverRunResults, retryDueDeliveries } from "@/lib/server/deliveryServ
 import { collectExecutionContext } from "@/lib/server/inputAdapters";
 import {
   mapDomainDefinitionVersion,
+  mapMemorySchemaVersion,
   mapMemorySnapshot,
+  persistResultSuggestionProposals,
 } from "@/lib/server/memoryKernelRepository";
 import {
   executeModel,
@@ -601,7 +605,7 @@ export async function processExecutionRun(runId: string) {
   const joined = rows[0];
   if (!joined) throw new AppError("RUN_NOT_FOUND", "실행을 찾을 수 없습니다.", 404);
   const actor = systemActor(joined.automation);
-  const [snapshotRows, domainRows, evidenceRows] = await Promise.all([
+  const [snapshotRows, domainRows, evidenceRows, schemaRows] = await Promise.all([
     getDb().select().from(memorySnapshots)
       .where(eq(memorySnapshots.id, joined.run.memorySnapshotId)).limit(1),
     getDb().select().from(domainDefinitionVersions).where(and(
@@ -610,10 +614,15 @@ export async function processExecutionRun(runId: string) {
     )).limit(1),
     getDb().select().from(evidenceSnapshots)
       .where(eq(evidenceSnapshots.runId, runId)).limit(1),
+    getDb().select().from(memorySchemaVersions).where(and(
+      eq(memorySchemaVersions.automationId, joined.run.automationId),
+      eq(memorySchemaVersions.version, joined.run.memorySchemaVersion),
+    )).limit(1),
   ]);
   const snapshot = snapshotRows[0];
   const domainDefinitionRow = domainRows[0];
-  if (!snapshot || !domainDefinitionRow) {
+  const memorySchemaRow = schemaRows[0];
+  if (!snapshot || !domainDefinitionRow || !memorySchemaRow) {
     throw new AppError("MEMORY_SNAPSHOT_MISSING", "실행 메모리가 없습니다.", 500);
   }
   const memorySnapshot = mapMemorySnapshot(snapshot);
@@ -692,6 +701,41 @@ export async function processExecutionRun(runId: string) {
         leaseToken,
       ),
     ]);
+    try {
+      const freshAutomationRows = await getDb().select().from(automations)
+        .where(eq(automations.id, joined.automation.id)).limit(1);
+      const proposalResult = await persistResultSuggestionProposals({
+        actor,
+        automationRow: freshAutomationRows[0] ?? joined.automation,
+        run: mapRun(joined.run),
+        result: modelResult.structuredResult,
+        memorySnapshot,
+        memorySchema: mapMemorySchemaVersion(memorySchemaRow),
+        domainDefinition,
+      });
+      await recordOperation(actor, {
+        automationId: joined.automation.id,
+        runId,
+        eventType: proposalResult.failures.length
+          ? "result_proposals_partially_persisted"
+          : "result_proposals_persisted",
+        outcome: proposalResult.failures.length ? "failure" : "success",
+        metadata: {
+          proposalCount: proposalResult.proposals.length,
+          failureCount: proposalResult.failures.length,
+        },
+      });
+    } catch (error) {
+      await recordOperation(actor, {
+        automationId: joined.automation.id,
+        runId,
+        eventType: "result_proposals_persist_failed",
+        outcome: "failure",
+        metadata: {
+          code: error instanceof AppError ? error.code : "RESULT_PROPOSAL_PERSIST_FAILED",
+        },
+      });
+    }
     if (modelResult.needsReview) {
       await upsertAttention({
         automationRow: joined.automation,
@@ -984,6 +1028,16 @@ export async function replayRun(
     });
     await processExecutionRun(queued.id);
     const [source, result] = await Promise.all([getRun(actor, sourceRunId), getRun(actor, queued.id)]);
+    const [sourceProposalRows, resultProposalRows] = await Promise.all([
+      getDb().select().from(memoryMutationProposals).where(and(
+        eq(memoryMutationProposals.runId, sourceRunId),
+        eq(memoryMutationProposals.source, "result_suggestion"),
+      )),
+      getDb().select().from(memoryMutationProposals).where(and(
+        eq(memoryMutationProposals.runId, queued.id),
+        eq(memoryMutationProposals.source, "result_suggestion"),
+      )),
+    ]);
     const comparison = {
       sourceRunId,
       resultRunId: queued.id,
@@ -994,6 +1048,17 @@ export async function replayRun(
       resultCitationCoverage: result.artifact?.validationSummary?.citationCoverage ?? null,
       sourceProposalCount: source.artifact?.structuredResult.nextRunSuggestions.length ?? 0,
       resultProposalCount: result.artifact?.structuredResult.nextRunSuggestions.length ?? 0,
+      sourcePersistedProposals: sourceProposalRows.map((proposal) => ({
+        id: proposal.id,
+        resultItemId: proposal.resultItemId,
+        status: proposal.status,
+      })),
+      resultPersistedProposals: resultProposalRows.map((proposal) => ({
+        id: proposal.id,
+        resultItemId: proposal.resultItemId,
+        status: proposal.status,
+      })),
+      sourceProposalsUnchanged: sourceProposalRows.every((proposal) => proposal.runId === sourceRunId),
     };
     await getDb().update(replayScenarios).set({
       resultRunId: queued.id,

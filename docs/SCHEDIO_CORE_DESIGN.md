@@ -1,8 +1,8 @@
 # Schedio 코어 제품 설계
 
-> 문서 상태: Core MVP 구현 완료 후보 — 외부 실모델·스테이징 리허설 대기
+> 문서 상태: 로컬 Core MVP 게이트 통과 — 외부 실모델·스테이징 리허설 대기
 > 최초 작성일: 2026-07-20
-> 최종 갱신일: 2026-07-25
+> 최종 갱신일: 2026-07-27
 > 대상: Schedio 코어 MVP 전체 구현과 출시 판정
 
 ## 1. 제품 정의
@@ -56,12 +56,12 @@ flowchart LR
 
 ### 3.3 사용자 업데이트와 다음 실행 반영
 
-1. 사용자가 결과 항목을 `계속 추적`, `중요`, `완료`, `차단`, `제외` 등으로 변경한다.
-2. 필요한 경우 메모를 추가한다.
-3. 시스템은 다음 실행에 반영될 컨텍스트 변경 내용을 보여준다.
-4. 사용자가 적용하면 `UserUpdate`와 `MemoryEvent`를 생성한다.
-5. 새로운 메모리 버전을 만든다.
-6. 다음 실행은 변경된 메모리 버전을 사용한다.
+1. 사용자가 결과 항목의 상태를 바꾸거나 자유 텍스트·구조화 피드백을 입력한다.
+2. DomainDefinition의 선언형 매핑 또는 신뢰된 DomainPack adapter가 피드백을 범용 메모리 연산으로 변환한다.
+3. 서버가 `MemoryMutationProposal`과 변경 전후·다음 프롬프트 영향을 생성하되 메모리는 변경하지 않는다.
+4. 사용자가 제안을 승인하거나 거절한다.
+5. 승인 시 `UserUpdate`, 연결된 `MemoryRecordEvent`, 새 `MemorySnapshot`을 하나의 트랜잭션으로 생성한다.
+6. 다음 실행은 변경된 메모리 버전을 고정해 사용하며 이전 실행의 체크포인트는 변하지 않는다.
 
 ### 3.4 재실행과 복구
 
@@ -112,37 +112,63 @@ interface PromptVersion {
 }
 ```
 
-### 4.3 MemoryItem
+### 4.3 MemoryRecord
 
-다음 실행에서 참고할 구조화된 상태다.
+다음 실행에서 참고할 도메인 비종속 상태다. `recordType`과 `value`는 자동화가 자유롭게 정의하며, 서비스가 관리하는 상태는 `managementState`에 분리한다. `MemoryItem`은 기존 API를 위한 호환 투영일 뿐 기준 모델이 아니다.
 
 ```ts
-interface MemoryItem {
+interface MemoryRecord {
   id: string;
   automationId: string;
-  subject: string;
-  status: "tracking" | "important" | "in_progress" | "blocked" | "resolved" | "ignored";
-  note?: string;
+  namespace: string;
+  recordType: string;
+  key?: string;
+  label: string;
+  value: JsonValue;
+  managementState: "tracking" | "important" | "in_progress" | "blocked" | "resolved" | "ignored";
+  managementNote?: string;
   priority: number;
-  sourceRunId?: string;
+  tags: string[];
+  schemaVersion: number;
+  provenance: MemoryProvenance;
   updatedBy: "user" | "system";
+  updatedById: string;
   updatedAt: string;
 }
 ```
 
-### 4.4 MemoryEvent와 MemorySnapshot
+### 4.4 MemoryMutationProposal, MemoryRecordEvent와 MemorySnapshot
 
-`MemoryEvent`는 모든 메모리 변경을 추가 전용으로 기록한다. `MemorySnapshot`은 특정 실행에서 사용한 메모리 상태를 고정하여 재현과 복원을 가능하게 한다.
+모든 변경은 먼저 `MemoryMutationProposal`로 미리 보고 승인해야 한다. 승인된 변경은 `MemoryRecordEvent`에 추가 전용으로 기록한다. `MemorySnapshot`은 스키마·도메인 정의 버전과 레코드를 함께 고정해 재현과 복원을 가능하게 한다.
 
 ```ts
-interface MemoryEvent {
+interface MemoryMutationProposal {
   id: string;
   automationId: string;
-  memoryItemId?: string;
-  eventType: "create" | "status_change" | "note" | "priority" | "remove" | "restore";
-  before?: unknown;
-  after: unknown;
+  status: "proposed" | "approved" | "rejected" | "expired" | "conflicted" | "superseded";
+  expectedRevision: number;
+  expectedMemoryVersion: number;
+  expectedSchemaVersion: number;
+  operations: MemoryMutationOperation[];
+  preview: MemoryMutationPreview;
   source: "user" | "result_suggestion" | "system";
+  runId?: string;
+  resultItemId?: string;
+  evidenceIds: string[];
+  expiresAt: string;
+}
+
+interface MemoryRecordEvent {
+  id: string;
+  automationId: string;
+  memoryRecordId?: string;
+  proposalId?: string;
+  eventType: "create" | "patch" | "replace" | "remove" | "restore" | "schema_migration" | "domain_change";
+  before?: MemoryRecord;
+  after?: MemoryRecord;
+  schemaVersion: number;
+  source: "user" | "result_suggestion" | "system";
+  actorId: string;
   createdAt: string;
 }
 
@@ -150,7 +176,9 @@ interface MemorySnapshot {
   id: string;
   automationId: string;
   version: number;
-  items: MemoryItem[];
+  schemaVersion: number;
+  domainDefinitionVersion: number;
+  records: MemoryRecord[];
   createdAt: string;
 }
 ```
@@ -163,10 +191,15 @@ interface MemorySnapshot {
 interface ExecutionRun {
   id: string;
   automationId: string;
-  trigger: "scheduled" | "manual" | "retry";
+  trigger: "scheduled" | "manual" | "retry" | "event" | "webhook" | "replay" | "evaluation";
   status: "queued" | "running" | "succeeded" | "failed" | "review_required" | "canceled";
   promptVersionId: string;
   memorySnapshotId: string;
+  memorySchemaVersion: number;
+  domainDefinitionVersion: number;
+  evidenceSnapshotId?: string;
+  checkpointId?: string;
+  packRef?: DomainPackRef;
   parentRunId?: string;
   idempotencyKey: string;
   scheduledFor?: string;
@@ -213,9 +246,10 @@ interface UserUpdate {
   automationId: string;
   runId?: string;
   resultItemId?: string;
-  action: "track" | "prioritize" | "resolve" | "block" | "ignore" | "note" | "prompt_change";
+  action: "track" | "prioritize" | "progress" | "resolve" | "block" | "ignore" | "note" | "prompt_change" | "feedback" | "create" | "patch" | "remove" | "approve_proposal";
   value?: unknown;
-  memoryEventId?: string;
+  memoryRecordEventIds: string[];
+  actorId: string;
   createdAt: string;
 }
 ```
@@ -351,15 +385,15 @@ MVP에서는 임의 HTML 렌더링 대신 제한된 결과 블록을 사용한�
 이전 실행 대비 변경점을 표시하세요.”
 ```
 
-적용 과정은 다음과 같다.
+미리보기와 적용 과정은 다음과 같다.
 
-1. `UserUpdate` 생성
-2. `MemoryEvent` 추가
-3. 현재 메모리에서 새로운 `MemorySnapshot` 생성
-4. 다음 실행 프롬프트 미리보기 갱신
-5. 변경 이력과 되돌리기 제공
+1. 서버가 `MemoryMutationProposal`을 생성하고 메모리 변경 전후와 다음 실행 프롬프트 영향을 계산
+2. 사용자가 제안을 명시적으로 승인 또는 거절
+3. 승인한 경우 `UserUpdate`와 연결된 `MemoryRecordEvent`를 추가 전용으로 기록
+4. 현재 메모리에서 새로운 `MemorySnapshot` 생성
+5. 다음 실행 프롬프트 미리보기 갱신 및 변경 이력·복원 제공
 
-실행 결과가 제안하는 장기 메모리 변경은 `제안됨` 상태로 표시하고 사용자 승인 후 적용한다. 사용자가 직접 설정한 규칙과 상태는 즉시 반영할 수 있다.
+실행 결과 제안, 상태 변경, 자유 텍스트·구조화 피드백을 포함한 모든 메모리 변경은 동일한 서버 미리보기와 승인 경로를 사용한다. 승인 전에는 메모리 버전이나 레코드를 변경하지 않는다.
 
 ## 8. 화면 정보 구조
 
@@ -459,9 +493,11 @@ flowchart TD
     M --> V["응답 스키마 검증"]
     V --> R["ResultArtifact 생성"]
     R --> U["결과 UI 게시"]
-    R --> G["메모리 변경 제안"]
-    U --> A["사용자 업데이트"]
-    A --> E["MemoryEvent 기록"]
+    R --> G["영속 메모리 변경 제안"]
+    U --> A["피드백 변경 미리보기"]
+    G --> B["사용자 승인·거절"]
+    A --> B
+    B --> E["UserUpdate·MemoryRecordEvent 기록"]
     E --> N["새 MemorySnapshot"]
 ```
 
@@ -494,13 +530,22 @@ flowchart TD
 
 - `automations`
 - `prompt_versions`
+- `domain_definition_versions`
+- `memory_schema_versions`
+- `memory_records`
+- `memory_mutation_proposals`
+- `memory_record_events`
 - `memory_items`
 - `memory_events`
 - `memory_snapshots`
 - `execution_runs`
+- `evidence_snapshots`
 - `result_artifacts`
 - `user_updates`
+- `user_update_memory_record_events`
 - `attention_items`
+
+`memory_items`와 `memory_events`는 기존 클라이언트를 위한 호환 계층이다. 신규 변경과 감사의 기준은 범용 메모리 커널 테이블이다. 전체 운영 테이블 목록과 마이그레이션 순서는 [운영 문서](./OPERATIONS.md)를 따른다.
 
 ### 10.2 R2
 
@@ -541,13 +586,16 @@ API는 화면 단위가 아니라 도메인 명령과 조회 단위로 나눈다
 | 자동화 보관 | `POST /api/automations/:id/archive` |
 | 프롬프트 버전 생성 | `POST /api/automations/:id/prompt-versions` |
 | 프롬프트 버전 복원 | `POST /api/automations/:id/prompts/restore` |
-| 메모리 변경 | `POST /api/automations/:id/memory-events` |
-| 메모리 버전 복원 | `POST /api/automations/:id/memory/restore` |
+| 범용 메모리 변경 미리보기 | `POST /api/automations/:id/memory-mutations/preview` |
+| 변경 제안 승인·거절 | `POST /api/automations/:id/memory-mutations/:proposalId/{approve,reject}` |
+| 메모리 버전 복원 미리보기 | `POST /api/automations/:id/memory/restore/preview` |
 | 수동 실행 | `POST /api/automations/:id/runs` |
 | 실패 실행 재시도 | `POST /api/runs/:id/retry` |
 | 실행 취소 | `POST /api/runs/:id/cancel` |
-| 결과 기반 사용자 업데이트 | `POST /api/runs/:id/updates` |
+| 결과 피드백 변경 미리보기 | `POST /api/runs/:id/feedback/preview` |
 | 확인 필요 작업 처리 | `POST /api/attention-items/:id/actions` |
+
+`POST /api/automations/:id/memory-events`, `POST /api/runs/:id/updates`, `POST /api/automations/:id/memory/restore`는 하위 호환을 위해 유지하는 일괄 승인형 deprecated endpoint이며 제품 UI는 호출하지 않는다. canonical 복원도 미리보기에서 받은 proposal을 공통 승인 API로 적용한다.
 
 ### 11.3 내부 실행 API
 
@@ -586,15 +634,15 @@ API는 화면 단위가 아니라 도메인 명령과 조회 단위로 나눈다
 
 ### 12.2 작업 단위 B: 프롬프트·메모리 거버넌스 완성
 
-> 구현 상태: 완료. 불변 프롬프트 버전, 메모리 이벤트·스냅샷, 복원, 변경 비교와 낙관적 충돌을 검증했다.
+> 구현 상태: 완료. 불변 프롬프트 버전, 승인형 범용 메모리 제안·이벤트·스냅샷, 복원, 변경 비교와 낙관적 충돌을 검증했다.
 
 범위:
 
 - 기본 프롬프트 편집 시 불변 `PromptVersion` 생성
 - 프롬프트 변경 전후 비교, 변경 이유, 작성자 표시
 - 과거 프롬프트 복원 시 새 활성 버전 생성
-- 메모리 항목 생성, 편집, 우선순위 변경, 완료, 제외, 복원
-- `MemoryEvent` 감사 이력과 `MemorySnapshot` 비교
+- 범용 메모리 레코드 생성, 편집, 우선순위 변경, 완료, 제외, 복원
+- `MemoryRecordEvent` 감사 이력과 `MemorySnapshot` 비교
 - 사용자 승인 전 AI 제안을 `proposed` 상태로 유지
 - 동시 수정 충돌을 막는 버전 검사
 
@@ -845,13 +893,13 @@ flowchart LR
 
 작업 단위의 일부 화면만 완성되거나 시뮬레이터만 통과한 상태는 해당 Gate 완료로 보지 않는다. 각 Gate에서 이전 Gate의 회귀 테스트를 함께 실행하며, 실패하면 다음 Gate로 진행하지 않는다.
 
-## 16. 현재 구현과 출시 판정 (2026-07-25)
+## 16. 현재 구현과 출시 판정 (2026-07-27)
 
 ### 16.1 구현된 제품 기준선
 
 - 목 데이터·브라우저 저장소를 제거한 D1 단일 기준 데이터와 R2 대용량 원본 경로
 - 자동화 생성·수정·중지·보관·내보내기·영구 삭제와 컴파일 프롬프트 미리보기
-- 불변 PromptVersion, 추가 전용 MemoryEvent, MemorySnapshot 비교·복원과 낙관적 동시성
+- 불변 PromptVersion, 승인형 MemoryMutationProposal, 추가 전용 MemoryRecordEvent, MemorySnapshot 비교·복원과 낙관적 동시성
 - 수동·예약·재시도가 공유하는 실행 생성·고정·컴파일·모델·정규화·게시 파이프라인
 - 시간대, DST gap·중복 시각, 월말, 휴일 제외와 예약 idempotency
 - D1 영속 큐, lease, 타임아웃, 취소, 최대 3회 지수 백오프, 고아 실행 reconcile
@@ -898,7 +946,7 @@ flowchart LR
 
 ## 17. 범용 도메인·메모리 런타임 확장 (2026-07-26)
 
-기존 `MemoryItem` 중심 모델 위에 도메인 비종속 `MemoryRecord` 커널을 추가하고 기존 API를 compatibility adapter로 연결했다. 코어와 DB에는 금융·IT·뉴스 전용 분기나 테이블이 없으며, 모든 도메인 동작은 `DomainDefinitionVersion`과 registry에 등록된 `DomainPack`을 통한다.
+현재 기준 모델은 도메인 비종속 `MemoryRecord` 커널이며, `MemoryItem`과 기존 API는 격리된 compatibility adapter로만 유지한다. 코어와 DB에는 금융·IT·뉴스 전용 분기나 테이블이 없으며, 모든 도메인 동작은 `DomainDefinitionVersion`과 registry에 등록된 `DomainPack`을 통한다.
 
 추가된 주요 계약은 다음과 같다.
 
@@ -911,4 +959,4 @@ flowchart LR
 - versioned golden Evaluation Harness
 - 비동기 R2 export와 R2 삭제 tombstone 작업
 
-구현 상세와 불변 조건은 [UNIVERSAL_RUNTIME_ARCHITECTURE.md](./UNIVERSAL_RUNTIME_ARCHITECTURE.md)를 상위 확장 명세로 사용한다. 기존 문서에서 `ExecutionRun.trigger`가 수동·예약·재시도만 열거하거나 메모리 복원이 현재 schema만 사용한다고 설명한 부분은 이 확장 명세가 우선한다.
+구현 상세와 불변 조건은 [UNIVERSAL_RUNTIME_ARCHITECTURE.md](./UNIVERSAL_RUNTIME_ARCHITECTURE.md)를 기술 명세로 함께 사용한다. 현재 구현과 알려진 호환 예외는 [ARCHITECTURE_CONFORMANCE.md](./ARCHITECTURE_CONFORMANCE.md)에서 추적한다.

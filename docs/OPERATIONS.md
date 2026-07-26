@@ -1,6 +1,6 @@
 # Schedio 운영·복구 런북
 
-이 문서는 `SCHEDIO_CORE_DESIGN.md`의 작업 단위 G에 한정해 배포, 관측, 보존, 마이그레이션, 장애 복구 절차를 정의합니다.
+이 문서는 [코어 제품 설계](./SCHEDIO_CORE_DESIGN.md)의 작업 단위 G에 한정해 배포, 관측, 보존, 마이그레이션, 장애 복구 절차를 정의합니다.
 
 ## 1. 런타임 설정
 
@@ -44,12 +44,12 @@ npx wrangler d1 migrations apply site-creator-d1 --remote --config dist/server/w
 npx wrangler d1 execute site-creator-d1 --remote --config dist/server/wrangler.json --command "SELECT name FROM d1_migrations ORDER BY id; SELECT COUNT(*) AS automations FROM automations;"
 ```
 
-`0004`~`0006`은 범용 메모리, 실행 체크포인트·플랫폼 기능, 데이터 수명주기 작업 테이블을 추가합니다. 이 변경은 역방향 DROP으로 롤백하지 않습니다. 배포 전 D1 export를 새 데이터베이스에 import한 뒤 애플리케이션과 바인딩을 함께 되돌리는 방식으로 롤백합니다.
+`0004`~`0006`은 범용 메모리, 실행 체크포인트·플랫폼 기능, 데이터 수명주기 작업 테이블을 추가합니다. `0007`은 선언형 feedback mapping, proposal feedback/evidence lineage, 결과 candidate unique identity와 `user_update_memory_record_events` 감사 연결을 추가합니다. 이 변경은 역방향 DROP으로 롤백하지 않습니다. 배포 전 D1 export를 새 데이터베이스에 import한 뒤 애플리케이션과 바인딩을 함께 되돌리는 방식으로 롤백합니다.
 
 복구 리허설:
 
 1. 격리된 D1 데이터베이스에 대상 버전 마이그레이션을 먼저 적용한다.
-2. 운영 export의 데이터 INSERT를 `automations` → 버전·메모리 → 실행 → 결과·이벤트 순으로 import한다. Wrangler export가 참조 테이블보다 자식 데이터를 먼저 내보낼 수 있으므로 원본 파일을 빈 데이터베이스에 그대로 적용하지 않는다.
+2. 운영 export의 데이터 INSERT를 `automations` → 버전·메모리 → 실행 → 결과·이벤트 → `user_updates` → `user_update_memory_record_events` 순으로 import한다. Wrangler export가 참조 테이블보다 자식 데이터를 먼저 내보낼 수 있으므로 원본 파일을 빈 데이터베이스에 그대로 적용하지 않는다.
 3. `PRAGMA foreign_key_check` 결과가 0건인지 확인한다.
 4. 자동화, PromptVersion, MemorySnapshot, ExecutionRun, ResultArtifact 건수를 원본과 비교한다.
 5. 대표 자동화의 최신 실행과 고정된 프롬프트·메모리 버전을 조회한다.
@@ -66,6 +66,7 @@ npx wrangler d1 execute site-creator-d1 --remote --config dist/server/wrangler.j
 - 영구 삭제는 먼저 보관한 뒤 현재 revision과 정확한 자동화 이름을 다시 확인합니다.
 - `POST /api/automations/:id/export`는 영속 export job을 만들고, `/internal/data-lifecycle/process` 또는 매분 cron이 R2 artifact를 생성합니다. `GET /api/exports/:id`로 상태를 확인하고 `/api/exports/:id/download`로 받습니다.
 - `GET /api/automations/:id/export`는 소규모 데이터와 하위 호환을 위한 즉시 JSON 경로입니다.
+- Export schema v4는 proposal의 feedback/evidence lineage와 UserUpdate–MemoryRecordEvent 다대다 연결을 포함합니다.
 - R2 삭제 실패는 `data_lifecycle_jobs`의 `r2_delete` tombstone으로 남아 최대 5회 백오프 재시도됩니다.
 
 보존 작업은 매일 UTC 03:00에 실행되며, 필요하면 내부 키로 `POST /internal/retention`을 호출합니다.
@@ -79,6 +80,7 @@ npx wrangler d1 execute site-creator-d1 --remote --config dist/server/wrangler.j
 - p50·p95 실행 지연
 - queued·running·lease 만료 건수
 - 재시도 수와 예약 중복 방지 수
+- 결과 proposal 생성 성공·부분 실패 수와 pending/conflicted 적체
 - 모델 입력·출력 토큰과 추정 비용
 
 초기 경보 기준:
@@ -112,6 +114,12 @@ npx wrangler d1 execute site-creator-d1 --remote --config dist/server/wrangler.j
 1. `normalizationStatus`가 `repaired`인지 `review_required`인지 확인합니다.
 2. 승인된 사용자만 원본 상세를 명시적으로 엽니다.
 3. 복구 불가 결과는 원본 검토 또는 무시로 처리하고, 기본 프롬프트 변경은 새 PromptVersion으로만 반영합니다.
+
+### proposal 적체·충돌
+
+1. Approval Inbox에서 `source`, `runId`, `resultItemId`, 기준 Memory/Schema 버전과 만료 시각을 확인합니다.
+2. 실행 중 기준 버전이 바뀐 `conflicted` proposal은 자동 승인하지 않고 현재 버전으로 rebase하거나 supersede합니다.
+3. `result_proposals_partially_persisted` 또는 `result_proposals_persist_failed` operation event가 증가하면 결과 실행 상태와 분리해 adapter/reducer 검증 오류를 조사합니다. 원문 feedback은 로그에 출력하지 않습니다.
 
 ### D1 장애 또는 잘못된 배포
 

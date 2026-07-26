@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { evaluationRuns, evaluationSuites } from "@/db/schema";
+import { evaluationRuns, evaluationSuites, memoryMutationProposals } from "@/db/schema";
 import { runNow } from "@/lib/server/executionService";
 import { ownedEvaluationSuite } from "@/lib/server/platformRepository";
 import type { RequestActor } from "@/lib/server/auth";
@@ -71,6 +71,17 @@ export async function runEvaluationSuite(actor: RequestActor, suiteId: string) {
       const schemaSuccess = run.artifact?.validationSummary?.schemaValid ?? false;
       const citationCoverage = run.artifact?.validationSummary?.citationCoverage ?? 0;
       const latencyMs = run.durationMs ?? 0;
+      const persistedProposals = await getDb().select().from(memoryMutationProposals).where(and(
+        eq(memoryMutationProposals.runId, run.id),
+        eq(memoryMutationProposals.source, "result_suggestion"),
+      ));
+      const suggestions = run.artifact?.structuredResult.nextRunSuggestions ?? [];
+      const proposalValidity = persistedProposals.length === suggestions.length
+        && persistedProposals.every((proposal) => (
+          proposal.operationsJson.length > 0
+            && proposal.resultItemId
+            && ["pending", "conflicted"].includes(proposal.status)
+        ));
       const failures: string[] = [];
       if (fixture.expected.schemaMustPass && !schemaSuccess) failures.push("schema");
       if (fixture.expected.minimumCitationCoverage !== undefined && citationCoverage < fixture.expected.minimumCitationCoverage) failures.push("citation_coverage");
@@ -87,7 +98,8 @@ export async function runEvaluationSuite(actor: RequestActor, suiteId: string) {
         inputTokens: run.usage?.inputTokens ?? 0,
         outputTokens: run.usage?.outputTokens ?? 0,
         estimatedCostMicros: run.usage?.estimatedCostMicros ?? 0,
-        proposalValidity: run.artifact?.structuredResult.nextRunSuggestions.every((item) => Boolean(item.memoryRecordId)) ?? false,
+        proposalValidity,
+        persistedProposalCount: persistedProposals.length,
         promptVersion: run.promptVersion,
         domainDefinitionVersion: run.domainDefinitionVersion,
         memorySchemaVersion: run.memorySchemaVersion,

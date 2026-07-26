@@ -64,6 +64,11 @@ export function ApprovalInbox({
               <div>
                 <small>{item.automationName} · {item.proposal.proposalType} · {item.proposal.status}</small>
                 <h3>{item.proposal.preview.summary}</h3>
+                <p>
+                  source {item.proposal.source}
+                  {item.proposal.runId ? ` · run ${item.proposal.runId}` : ""}
+                  {item.proposal.resultItemId ? ` · item ${item.proposal.resultItemId}` : ""}
+                </p>
                 <p>만료 {new Date(item.proposal.expiresAt).toLocaleString("ko-KR")}</p>
                 {item.proposal.conflictReason ? <p role="alert">충돌: {item.proposal.conflictReason}</p> : null}
               </div>

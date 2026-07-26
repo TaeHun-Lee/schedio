@@ -12,6 +12,8 @@ Schedio는 일정에 맞춰 프롬프트와 현재 메모리를 함께 실행하
 - OpenAI Responses API strict JSON 결과 계약과 명시적 로컬 시뮬레이터
 - 원본 크기 임계치에 따른 D1/R2 저장, 구조화 복구 상태와 `review_required`
 - 결과 중심 대시보드, 상태·메모 변경 영향 미리보기와 사용자 승인
+- 실행 결과 제안의 영속 proposal 자동 생성과 범용 자유형·상태·JSON·선언형 feedback composer
+- 모든 제품 변경의 서버 미리보기 → 별도 승인 → MemoryRecordEvent/UserUpdate 감사 계보
 - 실행 이력, 오류 복구, 확인 필요 작업, 운영 지표와 준비 상태 API
 - 소유권 검사, 공통 오류 계약, 비밀 마스킹, 요청 크기·실행량 제한
 - 데이터 보존, 전체 JSON 내보내기, 백업·복구 및 마이그레이션 절차
@@ -45,14 +47,18 @@ npm test
 npm run test:security
 ```
 
-`npm test`는 TypeScript, ESLint, 단위 테스트, 프로덕션 빌드, 로컬 D1/R2 통합 테스트, 데스크톱·모바일 Playwright E2E와 axe 접근성 검사를 순서대로 실행합니다. 실제 모델·원격 스테이징 출시는 별도 자격 증명과 환경에서 [OPERATIONS.md](./OPERATIONS.md)의 출시 리허설을 수행해야 합니다.
+`npm test`는 TypeScript, ESLint, 단위 테스트, 프로덕션 빌드, 로컬 D1/R2 통합 테스트, 데스크톱·모바일 Playwright E2E와 axe 접근성 검사를 순서대로 실행합니다. 실제 모델·원격 스테이징 출시는 별도 자격 증명과 환경에서 [운영·복구 런북](./docs/OPERATIONS.md)의 출시 리허설을 수행해야 합니다.
 
 ## 주요 경로
 
-- 제품·완료 기준: `SCHEDIO_CORE_DESIGN.md`
-- 범용 런타임과 신규 기능: `UNIVERSAL_RUNTIME_ARCHITECTURE.md`
-- 이번 구현 작업 지시서: `IMPLEMENTATION_DIRECTIVE.md`
-- 운영·복구 런북: `OPERATIONS.md`
+- 문서 지도: [`docs/INDEX.md`](./docs/INDEX.md)
+- 제품·완료 기준: [`docs/SCHEDIO_CORE_DESIGN.md`](./docs/SCHEDIO_CORE_DESIGN.md)
+- 범용 런타임과 확장 기능: [`docs/UNIVERSAL_RUNTIME_ARCHITECTURE.md`](./docs/UNIVERSAL_RUNTIME_ARCHITECTURE.md)
+- API 계약: [`docs/API.md`](./docs/API.md)
+- 운영·복구 런북: [`docs/OPERATIONS.md`](./docs/OPERATIONS.md)
+- 설계·구현 정합성: [`docs/ARCHITECTURE_CONFORMANCE.md`](./docs/ARCHITECTURE_CONFORMANCE.md)
+- LLM 작업 하네스: [`docs/ai/HARNESS.md`](./docs/ai/HARNESS.md)
+- 프로젝트 skill: [`docs/ai/skills/schedio-engineering/SKILL.md`](./docs/ai/skills/schedio-engineering/SKILL.md)
 - 도메인 타입: `types/automation.ts`
 - 범용 도메인·메모리 타입: `types/domain.ts`, `types/platform.ts`
 - D1 스키마와 마이그레이션: `db/schema.ts`, `drizzle/`

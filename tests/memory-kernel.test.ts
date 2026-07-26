@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveDomainPack } from "../lib/domainRegistry.ts";
 import {
+  adaptGenericFeedback,
+  applyDeclarativeFeedbackMapping,
+  validateDeclarativeFeedbackMappings,
+} from "../lib/feedbackContract.ts";
+import {
   createMutationPreview,
   projectMemoryRecords,
   reduceMemory,
@@ -287,4 +292,91 @@ test("the JSON Schema dialect and supported keyword subset are pinned", () => {
       .map((issue) => issue.message).join(" "),
     /키워드/,
   );
+});
+
+test("Generic feedback preserves the user's exact text without inferring domain facts", () => {
+  const adapted = adaptGenericFeedback({
+    mode: "free_text",
+    text: "feedback-marker-closed-loop-2026: 공급망 위험을 다음 실행에서 확인",
+    resultItemId: "finding-1",
+  }, {
+    runId: "run-1",
+    resultItemId: "finding-1",
+    capturedAt: "2026-07-27T00:00:00.000Z",
+    createKey: () => "feedback-key-1",
+  });
+
+  assert.equal(adapted.operations[0].recordType, "user_feedback");
+  assert.equal(
+    (adapted.operations[0].value as { text: string }).text,
+    "feedback-marker-closed-loop-2026: 공급망 위험을 다음 실행에서 확인",
+  );
+  assert.equal(adapted.operations[0].managementState, "tracking");
+});
+
+test("User-defined feedback mapping performs only declared template substitution", () => {
+  const mapping = {
+    id: "maintenance-entry",
+    label: "설비 작업 기록",
+    operation: "create" as const,
+    namespace: "plant",
+    recordType: "maintenance",
+    keyTemplate: "{{feedback.structured.part}}-{{context.runId}}",
+    labelTemplate: "{{feedback.structured.part}} 작업",
+    valueTemplate: {
+      part: "{{feedback.structured.part}}",
+      action: "{{feedback.structured.action}}",
+      performedAt: "{{feedback.structured.performedAt}}",
+    },
+    inputSchema: {
+      type: "object" as const,
+      required: ["part", "action", "performedAt"],
+      properties: {
+        part: { type: "string" as const },
+        action: { type: "string" as const },
+        performedAt: { type: "string" as const },
+      },
+      additionalProperties: false,
+    },
+  };
+  assert.deepEqual(validateDeclarativeFeedbackMappings([mapping]), []);
+  const adapted = applyDeclarativeFeedbackMapping(mapping, {
+    part: "pump-12",
+    action: "seal replaced",
+    performedAt: "2026-07-27T09:00:00+09:00",
+  }, {
+    runId: "run-2",
+    capturedAt: "2026-07-27T00:00:00.000Z",
+    createKey: () => "unused",
+  });
+  assert.equal(adapted.operations[0].key, "pump-12-run-2");
+  assert.deepEqual(adapted.operations[0].value, {
+    part: "pump-12",
+    action: "seal replaced",
+    performedAt: "2026-07-27T09:00:00+09:00",
+  });
+});
+
+test("Predefined Domain Pack may expose a trusted structured feedback adapter", () => {
+  const pack = resolveDomainPack("portfolio-tracker");
+  assert.ok(pack.feedbackAdapter);
+  const adapted = pack.feedbackAdapter({
+    feedback: {
+      mode: "structured",
+      input: {
+        symbol: "example",
+        side: "buy",
+        quantity: 3,
+        price: 42.5,
+        executedAt: "2026-07-27T10:00:00+09:00",
+      },
+    },
+    context: {
+      runId: "run-portfolio",
+      capturedAt: "2026-07-27T00:00:00.000Z",
+      createKey: () => "transaction-key",
+    },
+  });
+  assert.equal(adapted.operations[0].recordType, "transaction");
+  assert.equal((adapted.operations[0].value as { symbol: string }).symbol, "EXAMPLE");
 });

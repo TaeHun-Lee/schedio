@@ -1,9 +1,12 @@
 "use client";
 
 import { LoaderCircle, Plus, Trash2 } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { schedioApi } from "@/lib/client/schedioApi";
 import type {
   CreateAutomationInput,
+  DomainPackDescriptor,
+  JsonSchema,
   MemoryStatus,
   ScheduleKind,
 } from "@/types/automation";
@@ -15,6 +18,10 @@ interface CreateScheduleDialogProps {
     nextRunAt: string;
     compiledPrompt: string;
     scheduleLabel: string;
+    domainDefinition: { name: string; kind: string };
+    memorySchema: { mode: "schemaless" | "json_schema" };
+    initialMemorySnapshot: { records: unknown[] };
+    validation: { valid: boolean; recordCount: number; schemaMode: "schemaless" | "json_schema" };
   }>;
   onSave: (input: CreateAutomationInput) => Promise<void>;
 }
@@ -74,6 +81,28 @@ export function CreateScheduleDialog({
   const [busy, setBusy] = useState<"preview" | "save">();
   const [error, setError] = useState("");
   const [holidayText, setHolidayText] = useState("");
+  const [domainPacks, setDomainPacks] = useState<DomainPackDescriptor[]>([]);
+  const [domainKind, setDomainKind] = useState<"generic" | "user_defined" | "predefined">("generic");
+  const [packId, setPackId] = useState("generic");
+  const [domainName, setDomainName] = useState("범용 자유형");
+  const [memorySchemaText, setMemorySchemaText] = useState("");
+  const [reportSchemaText, setReportSchemaText] = useState("");
+  const [promptFragment, setPromptFragment] = useState("");
+  const [dataRequirementsText, setDataRequirementsText] = useState("");
+  const [evidenceRequirementsText, setEvidenceRequirementsText] = useState("[]");
+  const [validationRulesText, setValidationRulesText] = useState("[]");
+  const [feedbackMappingsText, setFeedbackMappingsText] = useState("[]");
+  const [initialRecordsText, setInitialRecordsText] = useState("[]");
+
+  useEffect(() => {
+    let active = true;
+    void schedioApi.domainPacks().then(({ domainPacks: items }) => {
+      if (active) setDomainPacks(items);
+    }).catch((cause) => {
+      if (active) setError(cause instanceof Error ? cause.message : "Domain Pack을 불러오지 못했습니다.");
+    });
+    return () => { active = false; };
+  }, []);
 
   const canPreview = useMemo(() => (
     Boolean(draft.name.trim())
@@ -91,6 +120,23 @@ export function CreateScheduleDialog({
   }
 
   function normalizedDraft(): CreateAutomationInput {
+    const parseArray = <T,>(text: string, label: string): T[] => {
+      const parsed = JSON.parse(text.trim() || "[]") as unknown;
+      if (!Array.isArray(parsed)) throw new Error(`${label}은 JSON 배열이어야 합니다.`);
+      return parsed as T[];
+    };
+    const parseSchema = (text: string, label: string) => {
+      if (!text.trim()) return undefined;
+      const parsed = JSON.parse(text) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(`${label}은 JSON 객체여야 합니다.`);
+      }
+      return parsed as JsonSchema;
+    };
+    const selectedPack = domainPacks.find((pack) => pack.id === packId);
+    const memorySchema = domainKind === "predefined"
+      ? selectedPack?.memorySchema
+      : parseSchema(memorySchemaText, "메모리 Schema");
     return {
       ...draft,
       name: draft.name.trim(),
@@ -107,7 +153,52 @@ export function CreateScheduleDialog({
         subject: item.subject.trim(),
         note: item.note?.trim() || undefined,
       })),
+      initialMemoryRecords: parseArray<NonNullable<CreateAutomationInput["initialMemoryRecords"]>[number]>(
+        initialRecordsText,
+        "초기 MemoryRecord",
+      ),
+      domain: {
+        kind: domainKind,
+        packId: domainKind === "predefined" ? packId : "generic",
+        name: domainName.trim() || selectedPack?.name || "범용 자유형",
+        description: selectedPack?.description,
+        memorySchemaMode: domainKind === "generic"
+          ? "schemaless"
+          : memorySchema ? "json_schema" : "schemaless",
+        memorySchema,
+        reportSchema: domainKind === "predefined"
+          ? selectedPack?.reportSchema
+          : parseSchema(reportSchemaText, "리포트 Schema"),
+        promptFragment: promptFragment.trim() || undefined,
+        dataRequirements: dataRequirementsText.split(/[\n,]/).map((item) => item.trim()).filter(Boolean),
+        evidenceRequirements: parseArray(evidenceRequirementsText, "근거 요구사항"),
+        validationRules: parseArray(validationRulesText, "검증 규칙"),
+        feedbackMappings: parseArray(feedbackMappingsText, "피드백 mapping"),
+      },
     };
+  }
+
+  function selectPack(nextPackId: string) {
+    const pack = domainPacks.find((item) => item.id === nextPackId);
+    setPackId(nextPackId);
+    if (!pack) return;
+    setDomainName(pack.name);
+    setMemorySchemaText(pack.memorySchema ? JSON.stringify(pack.memorySchema, null, 2) : "");
+    setReportSchemaText(pack.reportSchema ? JSON.stringify(pack.reportSchema, null, 2) : "");
+    setDataRequirementsText(pack.dataRequirements.join("\n"));
+    setEvidenceRequirementsText(JSON.stringify(pack.evidenceRequirements, null, 2));
+    const samples = (pack.sampleMemoryOperations ?? []).filter((operation) => operation.operation === "create").map((operation) => ({
+      namespace: operation.namespace ?? "general",
+      recordType: operation.recordType ?? "note",
+      ...(operation.key ? { key: operation.key } : {}),
+      label: operation.label ?? "샘플 메모리",
+      value: operation.value ?? null,
+      managementState: operation.managementState ?? "tracking",
+      priority: operation.priority ?? 50,
+      tags: operation.tags ?? [],
+    }));
+    setInitialRecordsText(JSON.stringify(samples, null, 2));
+    setPreview(undefined);
   }
 
   async function handlePreview() {
@@ -333,7 +424,75 @@ export function CreateScheduleDialog({
         </fieldset>
 
         <fieldset>
-          <legend>4. 초기 메모리</legend>
+          <legend>4. 도메인 계약</legend>
+          <p className="field-help">세 형태 모두 같은 범용 메모리 커널과 승인 흐름을 사용합니다.</p>
+          <div className="form-row">
+            <label>
+              <span>도메인 형태</span>
+              <select
+                aria-label="도메인 형태"
+                value={domainKind}
+                onChange={(event) => {
+                  const kind = event.target.value as typeof domainKind;
+                  setDomainKind(kind);
+                  if (kind === "generic") {
+                    setPackId("generic");
+                    setDomainName("범용 자유형");
+                    setMemorySchemaText("");
+                  } else if (kind === "predefined") {
+                    selectPack(domainPacks.find((pack) => pack.kind === "predefined")?.id ?? "generic");
+                  } else {
+                    setPackId("generic");
+                    setDomainName("사용자 정의 도메인");
+                  }
+                  setPreview(undefined);
+                }}
+              >
+                <option value="generic">Generic Domain</option>
+                <option value="user_defined">User-defined Domain</option>
+                <option value="predefined">Predefined Domain Pack</option>
+              </select>
+            </label>
+            {domainKind === "predefined" ? (
+              <label>
+                <span>Domain Pack</span>
+                <select aria-label="생성 Domain Pack" value={packId} onChange={(event) => selectPack(event.target.value)}>
+                  {domainPacks.filter((pack) => pack.kind === "predefined").map((pack) => (
+                    <option key={pack.id} value={pack.id}>{pack.name}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+          </div>
+          <label><span>도메인 이름</span><input value={domainName} maxLength={120} onChange={(event) => { setDomainName(event.target.value); setPreview(undefined); }} /></label>
+          {domainKind === "user_defined" ? (
+            <div className="domain-create-fields">
+              <label><span>메모리 JSON Schema</span><textarea rows={7} value={memorySchemaText} onChange={(event) => { setMemorySchemaText(event.target.value); setPreview(undefined); }} placeholder="비우면 schemaless" /></label>
+              <label><span>프롬프트 조각</span><textarea rows={3} value={promptFragment} onChange={(event) => { setPromptFragment(event.target.value); setPreview(undefined); }} /></label>
+              <label><span>리포트 JSON Schema</span><textarea rows={5} value={reportSchemaText} onChange={(event) => { setReportSchemaText(event.target.value); setPreview(undefined); }} /></label>
+              <label><span>데이터 요구사항</span><textarea rows={2} value={dataRequirementsText} onChange={(event) => { setDataRequirementsText(event.target.value); setPreview(undefined); }} placeholder="줄바꿈 또는 쉼표 구분" /></label>
+              <label><span>근거 요구사항</span><textarea rows={5} value={evidenceRequirementsText} onChange={(event) => { setEvidenceRequirementsText(event.target.value); setPreview(undefined); }} /></label>
+              <label><span>선언형 검증 규칙</span><textarea rows={5} value={validationRulesText} onChange={(event) => { setValidationRulesText(event.target.value); setPreview(undefined); }} /></label>
+              <label><span>선언형 피드백 mapping</span><textarea rows={6} value={feedbackMappingsText} onChange={(event) => { setFeedbackMappingsText(event.target.value); setPreview(undefined); }} /></label>
+            </div>
+          ) : null}
+          {domainKind === "predefined" ? (
+            <details><summary>Pack 제공 계약 확인</summary><pre>{JSON.stringify({ memorySchema: memorySchemaText ? JSON.parse(memorySchemaText) : null, reportSchema: reportSchemaText ? JSON.parse(reportSchemaText) : null, dataRequirements: dataRequirementsText.split("\n") }, null, 2)}</pre></details>
+          ) : null}
+        </fieldset>
+
+        <fieldset>
+          <legend>5. 초기 메모리</legend>
+          <label>
+            <span>범용 MemoryRecord JSON 배열</span>
+            <textarea
+              rows={8}
+              value={initialRecordsText}
+              onChange={(event) => { setInitialRecordsText(event.target.value); setPreview(undefined); }}
+              placeholder={'[{"namespace":"general","recordType":"note","label":"관찰","value":"원문","managementState":"tracking","priority":50}]'}
+              aria-label="초기 MemoryRecord JSON"
+            />
+          </label>
           <p className="field-help">다음 실행에도 유지할 추적 대상만 등록하세요.</p>
           <div className="memory-editor-list">
             {draft.initialMemoryItems.map((item, index) => (
@@ -440,6 +599,14 @@ export function CreateScheduleDialog({
             <details>
               <summary>최종 컴파일 프롬프트 확인</summary>
               <pre>{preview.compiledPrompt}</pre>
+            </details>
+            <div>
+              <strong>계약 검증</strong>
+              <span>{preview.domainDefinition.kind} · {preview.memorySchema.mode} · 초기 레코드 {preview.validation.recordCount}개</span>
+            </div>
+            <details>
+              <summary>초기 MemorySnapshot 확인</summary>
+              <pre>{JSON.stringify(preview.initialMemorySnapshot, null, 2)}</pre>
             </details>
           </section>
         ) : null}

@@ -56,6 +56,7 @@ export interface DomainPackManifest {
     | "projector"
     | "input_adapter"
     | "report_schema"
+    | "feedback_adapter"
     | "evaluator"
   >;
 }
@@ -141,6 +142,23 @@ export interface DeclarativeValidationRule {
   value?: JsonValue;
 }
 
+export interface DeclarativeFeedbackMapping {
+  id: string;
+  label: string;
+  description?: string;
+  inputSchema?: JsonSchema;
+  operation: "create";
+  namespace: string;
+  recordType: string;
+  keyTemplate?: string;
+  labelTemplate: string;
+  valueTemplate: JsonValue;
+  managementState?: MemoryManagementState;
+  managementNoteTemplate?: string;
+  priority?: number;
+  tags?: string[];
+}
+
 export interface DomainDefinitionVersion {
   id: string;
   automationId: string;
@@ -156,6 +174,7 @@ export interface DomainDefinitionVersion {
   dataRequirements: string[];
   evidenceRequirements: EvidenceRequirement[];
   validationRules: DeclarativeValidationRule[];
+  feedbackMappings: DeclarativeFeedbackMapping[];
   previousVersionId?: string;
   createdById: string;
   createdAt: string;
@@ -227,6 +246,8 @@ export interface MemoryMutationProposal {
   source: "user" | "result_suggestion" | "system";
   runId?: string;
   resultItemId?: string;
+  feedback?: JsonValue;
+  evidenceIds: string[];
   proposedById: string;
   resolvedById?: string;
   createdAt: string;
@@ -306,6 +327,8 @@ export interface DomainPackDescriptor {
   manifest: DomainPackManifest;
   memorySchema?: JsonSchema;
   reportSchema?: JsonSchema;
+  feedbackInputSchema?: JsonSchema;
+  sampleMemoryOperations?: MemoryMutationOperation[];
   dataRequirements: string[];
   evidenceRequirements: EvidenceRequirement[];
 }

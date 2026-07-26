@@ -1,0 +1,4 @@
+interface:
+  display_name: "Schedio Engineering"
+  short_description: "Architecture-safe Schedio implementation"
+  default_prompt: "Use $schedio-engineering to implement this Schedio change through design, implementation, and verification."

@@ -412,6 +412,40 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.ok(successfulRun.checkpointId);
   assert.equal(successfulRun.packRef.id, "generic");
 
+  const userDefinedValueMarker = "user-defined-value-patch-2026";
+  const userDefinedFeedback = await request(`/api/runs/${successfulRun.id}/feedback/preview`, {
+    method: "POST",
+    body: JSON.stringify({
+      mode: "patch_record",
+      targetRecordId: workspace.memoryRecords[0].id,
+      resultItemId: successfulRun.artifact.structuredResult.changes[0].id,
+      patch: [{
+        op: "replace",
+        path: "/value",
+        value: { userFeedback: userDefinedValueMarker },
+      }],
+    }),
+  });
+  assert.equal(userDefinedFeedback.response.status, 201);
+  assert.match(userDefinedFeedback.body.preview.promptImpact, new RegExp(userDefinedValueMarker));
+  const userDefinedFeedbackApproved = await request(
+    `/api/automations/${automationId}/memory-mutations/${userDefinedFeedback.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(userDefinedFeedbackApproved.response.status, 200);
+  workspace = (await request(`/api/automations/${automationId}`)).body;
+  assert.equal(workspace.automation.memoryVersion, 5);
+  const userDefinedRun2 = await request(`/api/automations/${automationId}/runs`, {
+    method: "POST",
+    body: JSON.stringify({ variables: { phase: "user-defined-run-2" } }),
+  });
+  assert.equal(userDefinedRun2.body.status, "succeeded");
+  assert.equal(userDefinedRun2.body.memoryVersion, 5);
+  assert.match(userDefinedRun2.body.compiledPrompt, new RegExp(userDefinedValueMarker));
+  assert.ok(userDefinedRun2.body.artifact.structuredResult.changes.some((item) => (
+    item.summary.includes(userDefinedValueMarker)
+  )));
+
   const initialTriggers = await request(`/api/automations/${automationId}/triggers`);
   assert.equal(initialTriggers.response.status, 200);
   const scheduleTrigger = initialTriggers.body.items.find((trigger) => trigger.triggerType === "schedule");
@@ -643,12 +677,12 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.equal(completedExportJob.body.status, "succeeded");
   assert.match(completedExportJob.body.contentHash, /^[a-f0-9]{64}$/);
   const downloadedExport = await request(`/api/exports/${exportJob.body.id}/download`);
-  assert.equal(downloadedExport.body.schemaVersion, 3);
+  assert.equal(downloadedExport.body.schemaVersion, 4);
 
   const exportResult = await request(`/api/automations/${automationId}/export`);
   assert.equal(exportResult.response.status, 200);
   assert.equal(exportResult.body.automation.id, automationId);
-  assert.equal(exportResult.body.schemaVersion, 3);
+  assert.equal(exportResult.body.schemaVersion, 4);
   assert.equal(exportResult.body.memoryRecords.length, 1);
   assert.equal(exportResult.body.domainDefinitionVersions.length, 3);
   assert.equal(exportResult.body.memorySchemaVersions.length, 3);
@@ -659,6 +693,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.ok(exportResult.body.deliveryAttempts.length >= 1);
   assert.ok(exportResult.body.evaluationRuns.length >= 1);
   assert.ok(exportResult.body.resultArtifacts[0].rawOutput);
+  assert.ok(exportResult.body.userUpdateMemoryRecordEvents.length >= 1);
 
   const portfolioDraft = {
     ...draft,
@@ -701,6 +736,34 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.equal(portfolioRun.response.status, 201);
   assert.equal(portfolioRun.body.status, "succeeded");
   assert.match(portfolioRun.body.compiledPrompt, /포트폴리오 추적 pack/);
+  const portfolioFeedback = await request(`/api/runs/${portfolioRun.body.id}/feedback/preview`, {
+    method: "POST",
+    body: JSON.stringify({
+      mode: "structured",
+      resultItemId: portfolioRun.body.artifact.structuredResult.findings[0].id,
+      input: {
+        symbol: "EXAMPLE",
+        side: "buy",
+        quantity: 2,
+        price: 103.25,
+        executedAt: "2026-07-27T10:30:00+09:00",
+      },
+    }),
+  });
+  assert.equal(portfolioFeedback.response.status, 201);
+  assert.equal(portfolioFeedback.body.operations[0].recordType, "transaction");
+  assert.equal(
+    (await request(`/api/automations/${portfolioId}`)).body.automation.memoryVersion,
+    1,
+  );
+  const portfolioFeedbackApproved = await request(
+    `/api/automations/${portfolioId}/memory-mutations/${portfolioFeedback.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(portfolioFeedbackApproved.response.status, 200);
+  portfolioWorkspace = (await request(`/api/automations/${portfolioId}`)).body;
+  assert.equal(portfolioWorkspace.automation.memoryVersion, 2);
+  assert.equal(portfolioWorkspace.memoryRecords.filter((record) => record.recordType === "transaction").length, 2);
   const portfolioExport = await request(`/api/automations/${portfolioId}/export`);
   assert.ok(portfolioExport.body.evidenceSnapshots[0].itemsJson.length >= 1);
 
@@ -738,6 +801,138 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.equal(portfolioWorkspace.memorySchemas.length, 1);
   assert.equal(portfolioWorkspace.domainDefinition.version, 2);
 
+  // P0 closed loop: Run 1 -> persisted proposal -> feedback preview -> approval
+  // -> Memory v2 -> exactly one scheduled Run 2 using the approved feedback.
+  const closedLoopMarker = "feedback-marker-closed-loop-2026";
+  const closedLoopDraft = {
+    ...draft,
+    name: `Closed Loop ${Date.now()}`,
+    description: "두 실행 메모리 폐루프 통합 검증",
+    initialMemoryItems: [],
+    initialMemoryRecords: [{
+      namespace: "research",
+      recordType: "note",
+      key: "closed-loop-seed",
+      label: "폐루프 기준 레코드",
+      value: { observation: "run-1 baseline" },
+      managementState: "tracking",
+      priority: 80,
+      tags: ["closed-loop"],
+    }],
+  };
+  const closedLoopCreated = await request("/api/automations", {
+    method: "POST",
+    body: JSON.stringify(closedLoopDraft),
+  });
+  assert.equal(closedLoopCreated.response.status, 201);
+  let closedLoopWorkspace = closedLoopCreated.body;
+  const closedLoopId = closedLoopWorkspace.automation.id;
+  const closedLoopRun1 = await request(`/api/automations/${closedLoopId}/runs`, {
+    method: "POST",
+    body: JSON.stringify({ variables: { phase: "run-1" } }),
+  });
+  assert.equal(closedLoopRun1.response.status, 201);
+  assert.equal(closedLoopRun1.body.status, "succeeded");
+  assert.equal(closedLoopRun1.body.memoryVersion, 1);
+  assert.equal(closedLoopRun1.body.memorySchemaVersion, 1);
+  assert.equal(closedLoopRun1.body.domainDefinitionVersion, 1);
+  assert.ok(closedLoopRun1.body.promptVersionId);
+  assert.ok(closedLoopRun1.body.memorySnapshotId);
+  assert.ok(closedLoopRun1.body.evidenceSnapshotId);
+  assert.ok(closedLoopRun1.body.checkpointId);
+  assert.doesNotMatch(closedLoopRun1.body.compiledPrompt, new RegExp(closedLoopMarker));
+
+  closedLoopWorkspace = (await request(`/api/automations/${closedLoopId}`)).body;
+  const resultProposal = closedLoopWorkspace.memoryMutationProposals.find((proposal) => (
+    proposal.runId === closedLoopRun1.body.id
+      && proposal.resultItemId === closedLoopRun1.body.artifact.structuredResult.nextRunSuggestions[0].id
+      && proposal.source === "result_suggestion"
+  ));
+  assert.ok(resultProposal);
+  assert.equal(resultProposal.status, "pending");
+  assert.equal(resultProposal.expectedMemoryVersion, 1);
+  const proposalCountBefore = closedLoopWorkspace.memoryMutationProposals.filter((proposal) => (
+    proposal.runId === closedLoopRun1.body.id && proposal.resultItemId === resultProposal.resultItemId
+  )).length;
+  assert.equal(proposalCountBefore, 1);
+  const closedLoopApprovalInbox = await request("/api/approvals");
+  assert.ok(closedLoopApprovalInbox.body.items.some((item) => (
+    item.proposal.id === resultProposal.id
+      && item.proposal.runId === closedLoopRun1.body.id
+      && item.proposal.resultItemId === resultProposal.resultItemId
+  )));
+
+  const feedbackPreview = await request(`/api/runs/${closedLoopRun1.body.id}/feedback/preview`, {
+    method: "POST",
+    body: JSON.stringify({
+      mode: "free_text",
+      text: `${closedLoopMarker}: 다음 실행에서 원문을 그대로 반영`,
+      resultItemId: closedLoopRun1.body.artifact.structuredResult.findings[0].id,
+    }),
+  });
+  assert.equal(feedbackPreview.response.status, 201);
+  assert.equal(feedbackPreview.body.status, "pending");
+  assert.match(feedbackPreview.body.preview.promptImpact, new RegExp(closedLoopMarker));
+  assert.equal(feedbackPreview.body.runId, closedLoopRun1.body.id);
+  const unauthorizedFeedbackPreview = await request(
+    `/api/runs/${closedLoopRun1.body.id}/feedback/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify({ mode: "free_text", text: "unauthorized" }),
+    },
+    { "oai-authenticated-user-email": otherEmail },
+  );
+  assert.equal(unauthorizedFeedbackPreview.response.status, 404);
+  const beforeClosedLoopApproval = await request(`/api/automations/${closedLoopId}`);
+  assert.equal(beforeClosedLoopApproval.body.automation.memoryVersion, 1);
+  assert.equal(beforeClosedLoopApproval.body.memoryRecords.length, 1);
+
+  const feedbackApproved = await request(
+    `/api/automations/${closedLoopId}/memory-mutations/${feedbackPreview.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(feedbackApproved.response.status, 200);
+  closedLoopWorkspace = (await request(`/api/automations/${closedLoopId}`)).body;
+  assert.equal(closedLoopWorkspace.automation.memoryVersion, 2);
+  assert.equal(closedLoopWorkspace.memoryRecords.length, 2);
+  assert.ok(closedLoopWorkspace.memorySnapshots.some((snapshot) => snapshot.version === 2));
+  const feedbackUpdate = closedLoopWorkspace.userUpdates.find((update) => (
+    update.value?.proposalId === feedbackPreview.body.id
+  ));
+  assert.equal(feedbackUpdate.action, "feedback");
+  assert.ok(feedbackUpdate.memoryRecordEventIds.length >= 1);
+
+  const rejectedFeedbackPreview = await request(`/api/runs/${closedLoopRun1.body.id}/feedback/preview`, {
+    method: "POST",
+    body: JSON.stringify({
+      mode: "status_note",
+      targetRecordId: closedLoopWorkspace.memoryRecords[0].id,
+      managementNote: "이 변경은 거절되어야 함",
+      resultItemId: closedLoopRun1.body.artifact.structuredResult.changes[0].id,
+    }),
+  });
+  assert.equal(rejectedFeedbackPreview.response.status, 201);
+  const rejectedFeedback = await request(
+    `/api/automations/${closedLoopId}/memory-mutations/${rejectedFeedbackPreview.body.id}/reject`,
+    { method: "POST" },
+  );
+  assert.equal(rejectedFeedback.body.status, "rejected");
+  closedLoopWorkspace = (await request(`/api/automations/${closedLoopId}`)).body;
+  assert.equal(closedLoopWorkspace.automation.memoryVersion, 2);
+  assert.equal(closedLoopWorkspace.memoryRecords.length, 2);
+
+  const staleResultApproval = await request(
+    `/api/automations/${closedLoopId}/memory-mutations/${resultProposal.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(staleResultApproval.response.status, 409);
+  closedLoopWorkspace = (await request(`/api/automations/${closedLoopId}`)).body;
+  assert.equal(
+    closedLoopWorkspace.memoryMutationProposals.find((proposal) => proposal.id === resultProposal.id).status,
+    "conflicted",
+  );
+  assert.equal(closedLoopWorkspace.automation.memoryVersion, 2);
+
   // Miniflare closes the local connection after this terminal 401 response;
   // keep the negative signature check as the final request in this session.
   const badWebhook = await request(`/api/hooks/${webhookTrigger.body.id}`, {
@@ -750,6 +945,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   await stopServer();
 
   const safeAutomationId = automationId.replaceAll("'", "''");
+  const safeClosedLoopId = closedLoopId.replaceAll("'", "''");
   wranglerCommand([
     "d1",
     "execute",
@@ -807,6 +1003,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     "memory_events",
     "memory_record_events",
     "user_updates",
+    "user_update_memory_record_events",
     "attention_items",
     "operation_events",
   ];
@@ -843,6 +1040,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
      DROP TABLE IF EXISTS execution_checkpoints;
      DROP TABLE IF EXISTS run_intents;
      DROP TABLE IF EXISTS automation_triggers;
+     DROP TABLE IF EXISTS user_update_memory_record_events;
      DROP TABLE IF EXISTS user_updates;
      DROP TABLE IF EXISTS attention_items;
      DROP TABLE IF EXISTS result_artifacts;
@@ -887,6 +1085,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
      DELETE FROM execution_checkpoints;
      DELETE FROM run_intents;
      DELETE FROM automation_triggers;
+     DELETE FROM user_update_memory_record_events;
      DELETE FROM user_updates;
      DELETE FROM attention_items;
      DELETE FROM result_artifacts;
@@ -1007,7 +1206,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     config,
     "--command",
     `UPDATE automations SET next_run_at='2000-01-01T00:00:00.000Z'
-     WHERE id='${safeAutomationId}'`,
+     WHERE id IN ('${safeAutomationId}','${safeClosedLoopId}')`,
   ]);
   await startServer({ simulator: true });
   const dispatches = await Promise.all([
@@ -1021,6 +1220,43 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       && run.scheduledFor === "2000-01-01T00:00:00.000Z",
   );
   assert.equal(scheduledRuns.length, 1);
+  const consumedScheduledRuns = await Promise.all([
+    request("/internal/executions/consume", { method: "POST" }),
+    request("/internal/executions/consume", { method: "POST" }),
+  ]);
+  assert.ok(consumedScheduledRuns.every(({ response }) => response.status === 200));
+  const closedLoopRunPage = await request(`/api/automations/${closedLoopId}/runs`);
+  const closedLoopScheduledRuns = closedLoopRunPage.body.runs.filter(
+    (run) => run.trigger === "scheduled"
+      && run.scheduledFor === "2000-01-01T00:00:00.000Z",
+  );
+  assert.equal(closedLoopScheduledRuns.length, 1);
+  const closedLoopRun2 = closedLoopScheduledRuns[0];
+  assert.equal(closedLoopRun2.status, "succeeded");
+  assert.equal(closedLoopRun2.memoryVersion, 2);
+  assert.match(closedLoopRun2.compiledPrompt, new RegExp(closedLoopMarker));
+  const closedLoopRun2Detail = await request(`/api/runs/${closedLoopRun2.id}`);
+  assert.ok(closedLoopRun2Detail.body.artifact.structuredResult.changes.some((item) => (
+    item.summary.includes(closedLoopMarker) || item.subject.includes(closedLoopMarker)
+  )));
+  const immutableRun1 = await request(`/api/runs/${closedLoopRun1.body.id}`);
+  assert.equal(immutableRun1.body.memoryVersion, 1);
+  assert.doesNotMatch(immutableRun1.body.compiledPrompt, new RegExp(closedLoopMarker));
+
+  closedLoopWorkspace = (await request(`/api/automations/${closedLoopId}`)).body;
+  const archivedClosedLoop = await request(`/api/automations/${closedLoopId}/archive`, {
+    method: "POST",
+    body: JSON.stringify({ expectedRevision: closedLoopWorkspace.automation.revision }),
+  });
+  assert.equal(archivedClosedLoop.response.status, 204);
+  const deletedClosedLoop = await request(`/api/automations/${closedLoopId}`, {
+    method: "DELETE",
+    body: JSON.stringify({
+      expectedRevision: closedLoopWorkspace.automation.revision + 1,
+      confirmationName: closedLoopWorkspace.automation.name,
+    }),
+  });
+  assert.equal(deletedClosedLoop.response.status, 204);
 
   const archived = await request(`/api/automations/${automationId}/archive`, {
     method: "POST",

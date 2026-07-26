@@ -49,14 +49,19 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     await expect(page.getByText("근거와 출처")).toBeVisible();
     await expect(page.getByText("사용자 승인 전에는 적용되지 않습니다")).toBeVisible();
 
-    await page.getByRole("button", { name: "중요" }).first().click();
-    await expect(page.getByTestId("memory-update-preview")).toBeVisible();
-    await expect(page.getByText("다음 프롬프트 영향")).toBeVisible();
-    await page.getByTestId("memory-update-preview")
-      .getByLabel("사용자 메모")
-      .fill("실제 도입 수치와 비용을 우선 확인");
-    await page.getByTestId("apply-memory-update").click();
-    await expect(page.getByText("승인한 변경을 다음 실행 메모리에 반영했습니다.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "승인 검토" })).toBeVisible();
+    const feedbackMarker = "feedback-marker-e2e-closed-loop-2026";
+    await page.getByTestId("feedback-text").fill(`${feedbackMarker}: 실제 도입 수치와 비용을 우선 확인`);
+    await page.getByTestId("preview-free-text-feedback").click();
+    await expect(page.getByTestId("server-proposal-preview")).toBeVisible();
+    await expect(page.getByTestId("server-proposal-preview")).toContainText(feedbackMarker);
+    await expect(page.getByText("Memory v1").first()).toBeVisible();
+    await page.getByTestId("approve-server-proposal").click();
+    await expect(page.getByText("승인한 변경을 새 메모리 버전으로 반영했습니다.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "다음 실행 메모리" }).getByText("v2", { exact: true })).toBeVisible();
+
+    await page.getByTestId("manual-run-button").click();
+    await expect(page.getByText(feedbackMarker, { exact: false }).first()).toBeVisible();
 
     await page.getByRole("tab", { name: "프롬프트" }).click();
     await page.getByLabel("작업 지시").fill(
@@ -64,6 +69,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     );
     await page.getByLabel("변경 이유").fill("메모리 반영 이후 분석 기준 강화");
     await page.getByRole("button", { name: "새 버전 저장" }).click();
+    await expect(page.getByText("새 프롬프트 버전을 저장했습니다.")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("Prompt v2").first()).toBeVisible();
 
     await page.getByRole("tab", { name: "메모리" }).click();

@@ -7,6 +7,8 @@ import {
   type SchemaValidationIssue,
 } from "./memoryKernel.ts";
 import { portfolioTrackerPack } from "./domainPacks/portfolioTracker.ts";
+import type { FeedbackSubmission } from "@/types/automation";
+import type { AdaptedFeedback, FeedbackAdapterContext } from "./feedbackContract";
 import type {
   DomainPackDescriptor,
   EvidenceItem,
@@ -22,6 +24,10 @@ export interface DomainPack extends DomainPackDescriptor {
     variables: Record<string, string>;
     capturedAt: string;
   }) => Promise<EvidenceItem[]>;
+  feedbackAdapter?: (input: {
+    feedback: FeedbackSubmission;
+    context: FeedbackAdapterContext;
+  }) => AdaptedFeedback;
 }
 
 export const genericDomainPack: DomainPack = {
@@ -90,6 +96,8 @@ export function listDomainPacks(): DomainPackDescriptor[] {
     manifest: { ...pack.manifest, capabilities: [...pack.manifest.capabilities] },
     memorySchema: pack.memorySchema,
     reportSchema: pack.reportSchema,
+    feedbackInputSchema: pack.feedbackInputSchema,
+    sampleMemoryOperations: pack.sampleMemoryOperations?.map((operation) => structuredClone(operation)),
     dataRequirements: [...pack.dataRequirements],
     evidenceRequirements: pack.evidenceRequirements.map((item) => structuredClone(item)),
   }));
