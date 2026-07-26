@@ -366,28 +366,17 @@ export function draftInitialMemoryKernel(input: {
     createdById: input.actor.ownerId,
     createdAt: input.now,
   };
-  const recordOperations: MemoryMutationOperation[] = input.createInput.initialMemoryRecords?.length
-    ? input.createInput.initialMemoryRecords.map((record) => ({
-        operation: "create",
-        namespace: record.namespace,
-        recordType: record.recordType,
-        key: record.key,
-        label: record.label,
-        value: record.value,
-        managementState: record.managementState,
-        priority: record.priority,
-        tags: record.tags,
-      }))
-    : input.createInput.initialMemoryItems.map((item) => ({
-        operation: "create",
-        namespace: "general",
-        recordType: "note",
-        key: item.subject,
-        label: item.subject,
-        value: item.note ?? item.subject,
-        managementState: item.status,
-        priority: item.priority,
-      }));
+  const recordOperations: MemoryMutationOperation[] = input.createInput.initialMemoryRecords.map((record) => ({
+    operation: "create",
+    namespace: record.namespace,
+    recordType: record.recordType,
+    key: record.key,
+    label: record.label,
+    value: record.value,
+    managementState: record.managementState,
+    priority: record.priority,
+    tags: record.tags,
+  }));
   let records: MemoryRecord[];
   try {
     records = (pack.reduceMemory ?? reduceMemory)({
@@ -724,7 +713,6 @@ export async function loadMemoryKernel(
     memorySchema: currentSchema,
     memorySchemas: schemaVersions,
     memoryRecords: records,
-    memoryItems: records.map(memoryRecordToLegacyItem),
     memorySnapshots: snapshots,
     memoryEvents: events,
     memoryMutationProposals: proposalRows.map(mapMemoryMutationProposal),
@@ -2017,65 +2005,4 @@ export async function previewMemoryRestore(
     expectedSchemaVersion: input.expectedSchemaVersion,
     operations,
   });
-}
-
-export async function applyLegacyMemoryChange(
-  actor: RequestActor,
-  automationId: string,
-  input: {
-    expectedRevision: number;
-    expectedMemoryVersion: number;
-    memoryItemId?: string;
-    subject?: string;
-    nextStatus: MemoryRecord["managementState"];
-    nextNote?: string;
-    nextPriority?: number;
-    runId?: string;
-    resultItemId?: string;
-    source?: "user" | "result_suggestion";
-  },
-) {
-  const automationRow = await ownedAutomation(actor, automationId);
-  const kernel = await loadMemoryKernel(automationRow);
-  const current = input.memoryItemId
-    ? kernel.memoryRecords.find((record) => record.id === input.memoryItemId)
-    : undefined;
-  if (input.memoryItemId && !current) throw new AppError("MEMORY_ITEM_NOT_FOUND", "메모리 항목이 없습니다.", 404);
-  const subject = current?.label ?? input.subject?.trim();
-  if (!subject) throw new AppError("VALIDATION_ERROR", "메모리 주제가 필요합니다.", 400);
-  const operation: MemoryMutationOperation = current
-    ? {
-        operation: "replace",
-        recordId: current.id,
-        namespace: current.namespace,
-        recordType: current.recordType,
-        key: current.key,
-        label: current.label,
-        value: current.value,
-        managementState: input.nextStatus,
-        managementNote: input.nextNote?.trim() || current.managementNote,
-        priority: input.nextPriority ?? (input.nextStatus === "important" ? Math.max(current.priority, 90) : current.priority),
-        tags: current.tags,
-      }
-    : {
-        operation: "create",
-        namespace: "general",
-        recordType: "note",
-        key: subject,
-        label: subject,
-        value: input.nextNote?.trim() || subject,
-        managementState: input.nextStatus,
-        managementNote: input.nextNote?.trim() || undefined,
-        priority: input.nextPriority ?? (input.nextStatus === "important" ? 90 : 50),
-      };
-  const proposal = await previewMemoryMutation(actor, automationId, {
-    expectedRevision: input.expectedRevision,
-    expectedMemoryVersion: input.expectedMemoryVersion,
-    expectedSchemaVersion: automationRow.memorySchemaVersion,
-    operations: [operation],
-    source: input.source,
-    runId: input.runId,
-    resultItemId: input.resultItemId,
-  });
-  return approveMemoryMutation(actor, automationId, proposal.id);
 }

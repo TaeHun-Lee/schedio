@@ -38,7 +38,7 @@ DESIGN
 IMPLEMENT
   가장 작은 완결 변경
   새 D1 변경은 forward-only migration 생성
-  legacy 동작은 compatibility 경계 밖으로 확산 금지
+  이전 저장 데이터 adapter는 HTTP·클라이언트 계약으로 노출 금지
 
 VERIFY
   좁은 테스트 → 통합 테스트 → 영향받은 E2E
@@ -83,7 +83,7 @@ ACCEPT
 - 완료된 사용자 결과
 - 변경된 계약 표면과 migration
 - 완료 기준별 검증 결과
-- 남은 호환 예외 또는 외부 게이트
+- 남은 외부 게이트
 - 커밋·배포 여부
 
 작업 중 만든 일회성 분석·프롬프트 문서는 완료 후 상위 설계, 정합성 문서, 테스트로 흡수하고 삭제한다.

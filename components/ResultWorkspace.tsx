@@ -22,7 +22,7 @@ import type {
   Automation,
   ExecutionRun,
   MemoryEvent,
-  MemoryItem,
+  MemoryRecord,
   MemorySnapshot,
   MemoryStatus,
   MemoryMutationProposal,
@@ -60,14 +60,14 @@ function formatDuration(durationMs?: number) {
 
 function ResultItemCard({
   item,
-  memoryItem,
+  memoryRecord,
   onProposeUpdate,
 }: {
   item: ResultItem;
-  memoryItem?: MemoryItem;
+  memoryRecord?: MemoryRecord;
   onProposeUpdate: (item: ResultItem, status: MemoryStatus) => void;
 }) {
-  const currentStatus = memoryItem?.status ?? item.memoryStatus ?? "tracking";
+  const currentStatus = memoryRecord?.managementState ?? item.memoryStatus ?? "tracking";
 
   return (
     <article className={`result-item-card result-tone-${item.tone}`} data-testid={`result-item-${item.id}`}>
@@ -226,7 +226,7 @@ function FeedbackComposer({
 
 function MemoryContext({
   automation,
-  memoryItems,
+  memoryRecords,
   memorySnapshots,
   memoryEvents,
   promptVersions,
@@ -236,7 +236,7 @@ function MemoryContext({
   onRestoreMemory,
 }: {
   automation: Automation;
-  memoryItems: MemoryItem[];
+  memoryRecords: MemoryRecord[];
   memorySnapshots: MemorySnapshot[];
   memoryEvents: MemoryEvent[];
   promptVersions: PromptVersion[];
@@ -245,7 +245,7 @@ function MemoryContext({
   isRestoringMemory: boolean;
   onRestoreMemory: (version: number) => void;
 }) {
-  const visibleItems = memoryItems.filter((item) => item.status !== "ignored");
+  const visibleRecords = memoryRecords.filter((record) => record.managementState !== "ignored");
 
   return (
     <div className="result-context-stack">
@@ -258,16 +258,16 @@ function MemoryContext({
           <span>v{automation.memoryVersion}</span>
         </div>
         <div className="memory-context-list">
-          {visibleItems.map((item) => (
-            <div className="memory-context-item" key={item.id}>
-              <span className={`memory-dot memory-${item.status}`} aria-hidden="true" />
+          {visibleRecords.map((record) => (
+            <div className="memory-context-item" key={record.id}>
+              <span className={`memory-dot memory-${record.managementState}`} aria-hidden="true" />
               <div>
-                <strong>{item.subject}</strong>
-                <span>{memoryStatusLabels[item.status]}</span>
+                <strong>{record.label}</strong>
+                <span>{memoryStatusLabels[record.managementState]}</span>
               </div>
             </div>
           ))}
-          {!visibleItems.length ? <small>활성 메모리가 없습니다.</small> : null}
+          {!visibleRecords.length ? <small>활성 메모리가 없습니다.</small> : null}
         </div>
         <details className="prompt-preview-details">
           <summary>
@@ -362,7 +362,7 @@ interface ResultWorkspaceProps {
   automation?: Automation;
   run?: ExecutionRun;
   runs: ExecutionRun[];
-  memoryItems: MemoryItem[];
+  memoryRecords: MemoryRecord[];
   memorySnapshots: MemorySnapshot[];
   memoryEvents: MemoryEvent[];
   promptVersions: PromptVersion[];
@@ -393,7 +393,7 @@ export function ResultWorkspace({
   automation,
   run,
   runs,
-  memoryItems,
+  memoryRecords,
   memorySnapshots,
   memoryEvents,
   promptVersions,
@@ -531,7 +531,9 @@ export function ResultWorkspace({
                   <ResultItemCard
                     key={item.id}
                     item={item}
-                    memoryItem={memoryItems.find((memory) => memory.subject === item.subject)}
+                    memoryRecord={memoryRecords.find((memory) => (
+                      memory.id === item.memoryRecordId || memory.label === item.subject
+                    ))}
                     onProposeUpdate={onProposeUpdate}
                   />
                 ))}
@@ -548,7 +550,9 @@ export function ResultWorkspace({
                   <ResultItemCard
                     key={item.id}
                     item={item}
-                    memoryItem={memoryItems.find((memory) => memory.subject === item.subject)}
+                    memoryRecord={memoryRecords.find((memory) => (
+                      memory.id === item.memoryRecordId || memory.label === item.subject
+                    ))}
                     onProposeUpdate={onProposeUpdate}
                   />
                 ))}
@@ -670,7 +674,7 @@ export function ResultWorkspace({
             ) : null}
             <MemoryContext
               automation={automation}
-              memoryItems={memoryItems}
+              memoryRecords={memoryRecords}
               memorySnapshots={memorySnapshots}
               memoryEvents={memoryEvents}
               promptVersions={promptVersions}

@@ -1,6 +1,6 @@
 import type {
   Automation,
-  MemoryItem,
+  MemoryRecord,
   PromptVersion,
   StructuredResult,
 } from "../types/automation.ts";
@@ -44,14 +44,21 @@ export const promptFixture: PromptVersion = {
   createdAt: "2026-07-20T00:00:00.000Z",
 };
 
-export const memoryFixtures: MemoryItem[] = [
+export const memoryFixtures: MemoryRecord[] = [
   {
     id: "memory-agent",
     automationId: automationFixture.id,
-    subject: "기업용 AI 에이전트",
-    status: "tracking",
-    note: "실제 배포 사례 확인",
+    namespace: "research",
+    recordType: "topic",
+    key: "enterprise-ai-agents",
+    label: "기업용 AI 에이전트",
+    value: { objective: "실제 배포 사례 확인" },
+    managementState: "tracking",
+    managementNote: "실제 배포 사례 확인",
     priority: 60,
+    tags: ["ai"],
+    schemaVersion: 1,
+    provenance: { source: "user", actorId: "alex@example.com" },
     updatedBy: "user",
     updatedById: "alex@example.com",
     updatedAt: "2026-07-20T00:00:00.000Z",
@@ -59,9 +66,16 @@ export const memoryFixtures: MemoryItem[] = [
   {
     id: "memory-crypto",
     automationId: automationFixture.id,
-    subject: "암호화폐 관련 뉴스",
-    status: "ignored",
+    namespace: "research",
+    recordType: "topic",
+    key: "crypto-news",
+    label: "암호화폐 관련 뉴스",
+    value: "추적 제외",
+    managementState: "ignored",
     priority: 0,
+    tags: [],
+    schemaVersion: 1,
+    provenance: { source: "user", actorId: "alex@example.com" },
     updatedBy: "user",
     updatedById: "alex@example.com",
     updatedAt: "2026-07-20T00:00:00.000Z",

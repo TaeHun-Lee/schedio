@@ -1,7 +1,6 @@
 import type {
   Automation,
   ExecutionInput,
-  MemoryItem,
   MemoryStatus,
   PendingMemoryUpdate,
   PromptVersion,
@@ -39,7 +38,6 @@ export function describeMemoryInstruction(status: MemoryStatus) {
 export function compilePrompt({
   automation,
   promptVersion,
-  memoryItems = [],
   memoryRecords,
   domainDefinition,
   evidenceItems = [],
@@ -48,23 +46,14 @@ export function compilePrompt({
 }: {
   automation: Automation;
   promptVersion: PromptVersion;
-  memoryItems?: MemoryItem[];
-  memoryRecords?: MemoryRecord[];
+  memoryRecords: MemoryRecord[];
   domainDefinition?: DomainDefinitionVersion;
   evidenceItems?: EvidenceItem[];
   runContext?: string;
   executionInput?: ExecutionInput;
 }) {
   const pack = resolveDomainPack(domainDefinition?.packId ?? automation.domainPackId);
-  const orderedItems = [...memoryItems].sort((left, right) => right.priority - left.priority);
-  const memoryContext = memoryRecords !== undefined
-    ? (pack.projectMemory ?? projectMemoryRecords)(memoryRecords)
-    : orderedItems.length
-      ? orderedItems.map((item) => {
-          const note = item.note ? ` 사용자 메모: ${item.note}` : "";
-          return `- ${item.subject} · ${memoryStatusLabels[item.status]}: ${memoryInstructions[item.status]}${note}`;
-        }).join("\n")
-      : "- 저장된 메모리가 없습니다.";
+  const memoryContext = (pack.projectMemory ?? projectMemoryRecords)(memoryRecords);
   const evidenceContext = evidenceItems.length
     ? evidenceItems.map((item) => (
         `- [${item.id}] ${item.title} (${item.sourceType}, ${item.capturedAt}): ${JSON.stringify(item.value)}`
@@ -119,47 +108,47 @@ export function compilePrompt({
 
 export function createMemoryUpdatePreview({
   resultItemId,
-  memoryItem,
+  memoryRecord,
   nextStatus,
   nextNote,
 }: {
   resultItemId: string;
-  memoryItem: MemoryItem;
+  memoryRecord: MemoryRecord;
   nextStatus: MemoryStatus;
   nextNote?: string;
 }): PendingMemoryUpdate {
-  const normalizedNote = nextNote?.trim() || memoryItem.note;
+  const normalizedNote = nextNote?.trim() || memoryRecord.managementNote;
 
   return {
     resultItemId,
-    memoryItemId: memoryItem.id,
-    subject: memoryItem.subject,
-    previousStatus: memoryItem.status,
+    memoryRecordId: memoryRecord.id,
+    subject: memoryRecord.label,
+    previousStatus: memoryRecord.managementState,
     nextStatus,
-    previousNote: memoryItem.note,
+    previousNote: memoryRecord.managementNote,
     nextNote: normalizedNote,
     expectedMemoryVersion: 0,
-    promptImpact: `${memoryItem.subject}: ${memoryStatusLabels[nextStatus]}. ${memoryInstructions[nextStatus]}${
+    promptImpact: `${memoryRecord.label}: ${memoryStatusLabels[nextStatus]}. ${memoryInstructions[nextStatus]}${
       normalizedNote ? ` 사용자 메모: ${normalizedNote}` : ""
     }`,
   };
 }
 
 export function applyMemoryUpdate(
-  memoryItems: MemoryItem[],
+  memoryRecords: MemoryRecord[],
   update: PendingMemoryUpdate,
   updatedAt: string,
 ) {
-  return memoryItems.map((item) => item.id === update.memoryItemId
+  return memoryRecords.map((record) => record.id === update.memoryRecordId
     ? {
-        ...item,
-        status: update.nextStatus,
-        note: update.nextNote,
+        ...record,
+        managementState: update.nextStatus,
+        managementNote: update.nextNote,
         priority: update.nextStatus === "important"
-          ? Math.max(item.priority, 90)
-          : item.priority,
+          ? Math.max(record.priority, 90)
+          : record.priority,
         updatedBy: "user" as const,
         updatedAt,
       }
-    : item);
+    : record);
 }

@@ -26,6 +26,13 @@ interface CreateScheduleDialogProps {
   onSave: (input: CreateAutomationInput) => Promise<void>;
 }
 
+interface QuickMemoryEntry {
+  subject: string;
+  status: MemoryStatus;
+  priority: number;
+  note?: string;
+}
+
 const defaultOutputInstruction =
   "사실과 해석을 구분하고, 핵심 변화·발견·권장 행동·출처·다음 실행 메모리 제안을 구조화해 주세요.";
 
@@ -42,7 +49,7 @@ const initialDraft: CreateAutomationInput = {
   outputTemplate: "briefing",
   initialPromptInstruction: "",
   initialOutputInstruction: defaultOutputInstruction,
-  initialMemoryItems: [],
+  initialMemoryRecords: [],
   activate: true,
 };
 
@@ -93,6 +100,7 @@ export function CreateScheduleDialog({
   const [validationRulesText, setValidationRulesText] = useState("[]");
   const [feedbackMappingsText, setFeedbackMappingsText] = useState("[]");
   const [initialRecordsText, setInitialRecordsText] = useState("[]");
+  const [quickMemoryEntries, setQuickMemoryEntries] = useState<QuickMemoryEntry[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -119,6 +127,12 @@ export function CreateScheduleDialog({
     setError("");
   }
 
+  function updateQuickMemoryEntries(value: QuickMemoryEntry[]) {
+    setQuickMemoryEntries(value);
+    setPreview(undefined);
+    setError("");
+  }
+
   function normalizedDraft(): CreateAutomationInput {
     const parseArray = <T,>(text: string, label: string): T[] => {
       const parsed = JSON.parse(text.trim() || "[]") as unknown;
@@ -137,6 +151,10 @@ export function CreateScheduleDialog({
     const memorySchema = domainKind === "predefined"
       ? selectedPack?.memorySchema
       : parseSchema(memorySchemaText, "메모리 Schema");
+    const initialMemoryRecords = parseArray<CreateAutomationInput["initialMemoryRecords"][number]>(
+      initialRecordsText,
+      "초기 MemoryRecord",
+    );
     return {
       ...draft,
       name: draft.name.trim(),
@@ -148,15 +166,19 @@ export function CreateScheduleDialog({
         .split(",")
         .map((value) => value.trim())
         .filter(Boolean),
-      initialMemoryItems: draft.initialMemoryItems.map((item) => ({
-        ...item,
-        subject: item.subject.trim(),
-        note: item.note?.trim() || undefined,
-      })),
-      initialMemoryRecords: parseArray<NonNullable<CreateAutomationInput["initialMemoryRecords"]>[number]>(
-        initialRecordsText,
-        "초기 MemoryRecord",
-      ),
+      initialMemoryRecords: [
+        ...initialMemoryRecords,
+        ...quickMemoryEntries.map((item) => ({
+          namespace: "general",
+          recordType: "note",
+          key: item.subject.trim(),
+          label: item.subject.trim(),
+          value: item.note?.trim() || item.subject.trim(),
+          managementState: item.status,
+          priority: item.priority,
+          tags: [],
+        })),
+      ],
       domain: {
         kind: domainKind,
         packId: domainKind === "predefined" ? packId : "generic",
@@ -495,15 +517,14 @@ export function CreateScheduleDialog({
           </label>
           <p className="field-help">다음 실행에도 유지할 추적 대상만 등록하세요.</p>
           <div className="memory-editor-list">
-            {draft.initialMemoryItems.map((item, index) => (
+            {quickMemoryEntries.map((item, index) => (
               <div className="memory-editor-row" key={index}>
                 <input
                   required
                   aria-label={`메모리 ${index + 1} 주제`}
                   value={item.subject}
-                  onChange={(event) => update(
-                    "initialMemoryItems",
-                    draft.initialMemoryItems.map((current, itemIndex) => (
+                  onChange={(event) => updateQuickMemoryEntries(
+                    quickMemoryEntries.map((current, itemIndex) => (
                       itemIndex === index ? { ...current, subject: event.target.value } : current
                     )),
                   )}
@@ -512,9 +533,8 @@ export function CreateScheduleDialog({
                 <select
                   aria-label={`메모리 ${index + 1} 상태`}
                   value={item.status}
-                  onChange={(event) => update(
-                    "initialMemoryItems",
-                    draft.initialMemoryItems.map((current, itemIndex) => (
+                  onChange={(event) => updateQuickMemoryEntries(
+                    quickMemoryEntries.map((current, itemIndex) => (
                       itemIndex === index
                         ? { ...current, status: event.target.value as MemoryStatus }
                         : current
@@ -531,9 +551,8 @@ export function CreateScheduleDialog({
                   min={0}
                   max={100}
                   value={item.priority}
-                  onChange={(event) => update(
-                    "initialMemoryItems",
-                    draft.initialMemoryItems.map((current, itemIndex) => (
+                  onChange={(event) => updateQuickMemoryEntries(
+                    quickMemoryEntries.map((current, itemIndex) => (
                       itemIndex === index
                         ? { ...current, priority: Number(event.target.value) }
                         : current
@@ -543,9 +562,8 @@ export function CreateScheduleDialog({
                 <input
                   aria-label={`메모리 ${index + 1} 메모`}
                   value={item.note ?? ""}
-                  onChange={(event) => update(
-                    "initialMemoryItems",
-                    draft.initialMemoryItems.map((current, itemIndex) => (
+                  onChange={(event) => updateQuickMemoryEntries(
+                    quickMemoryEntries.map((current, itemIndex) => (
                       itemIndex === index ? { ...current, note: event.target.value } : current
                     )),
                   )}
@@ -555,9 +573,8 @@ export function CreateScheduleDialog({
                   className="icon-button"
                   type="button"
                   aria-label={`${item.subject || `메모리 ${index + 1}`} 제거`}
-                  onClick={() => update(
-                    "initialMemoryItems",
-                    draft.initialMemoryItems.filter((_, itemIndex) => itemIndex !== index),
+                  onClick={() => updateQuickMemoryEntries(
+                    quickMemoryEntries.filter((_, itemIndex) => itemIndex !== index),
                   )}
                 >
                   <Trash2 size={16} />
@@ -568,8 +585,8 @@ export function CreateScheduleDialog({
           <button
             className="secondary-button"
             type="button"
-            onClick={() => update("initialMemoryItems", [
-              ...draft.initialMemoryItems,
+            onClick={() => updateQuickMemoryEntries([
+              ...quickMemoryEntries,
               { subject: "", status: "tracking", priority: 50 },
             ])}
           >

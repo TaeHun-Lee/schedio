@@ -65,7 +65,6 @@ npx wrangler d1 execute site-creator-d1 --remote --config dist/server/wrangler.j
 - 보관은 자동화를 비활성 상태로 남기며 이력을 삭제하지 않습니다.
 - 영구 삭제는 먼저 보관한 뒤 현재 revision과 정확한 자동화 이름을 다시 확인합니다.
 - `POST /api/automations/:id/export`는 영속 export job을 만들고, `/internal/data-lifecycle/process` 또는 매분 cron이 R2 artifact를 생성합니다. `GET /api/exports/:id`로 상태를 확인하고 `/api/exports/:id/download`로 받습니다.
-- `GET /api/automations/:id/export`는 소규모 데이터와 하위 호환을 위한 즉시 JSON 경로입니다.
 - Export schema v4는 proposal의 feedback/evidence lineage와 UserUpdate–MemoryRecordEvent 다대다 연결을 포함합니다.
 - R2 삭제 실패는 `data_lifecycle_jobs`의 `r2_delete` tombstone으로 남아 최대 5회 백오프 재시도됩니다.
 

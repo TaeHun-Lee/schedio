@@ -12,7 +12,6 @@ export async function GET(
     const workspace = await getAutomationWorkspace(actor, id);
     return Response.json({
       records: workspace.memoryRecords,
-      items: workspace.memoryItems,
       snapshots: workspace.memorySnapshots,
       events: workspace.memoryEvents,
       proposals: workspace.memoryMutationProposals,

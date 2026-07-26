@@ -15,7 +15,7 @@ test("프롬프트 블록 순서와 실행 입력을 고정한다", () => {
   const prompt = compilePrompt({
     automation: automationFixture,
     promptVersion: promptFixture,
-    memoryItems: memoryFixtures,
+    memoryRecords: memoryFixtures,
     executionInput: {
       capturedAt: "2026-07-25T00:00:00.000Z",
       source: "manual",
@@ -33,16 +33,16 @@ test("프롬프트 블록 순서와 실행 입력을 고정한다", () => {
   assert.ok(automationIndex < memoryIndex);
   assert.ok(memoryIndex < executionIndex);
   assert.ok(executionIndex < outputIndex);
-  assert.match(prompt, /기업용 AI 에이전트 · 계속 추적/);
-  assert.match(prompt, /암호화폐 관련 뉴스 · 제외/);
+  assert.match(prompt, /기업용 AI 에이전트 · 관리 상태: tracking/);
+  assert.doesNotMatch(prompt, /암호화폐 관련 뉴스/);
   assert.match(prompt, /실행 변수: \{"region":"KR"\}/);
 });
 
 test("메모리 영향 미리보기 후 원본을 훼손하지 않고 변경한다", () => {
-  const memoryItem = memoryFixtures[0];
+  const memoryRecord = memoryFixtures[0];
   const preview = createMemoryUpdatePreview({
     resultItemId: "change-1",
-    memoryItem,
+    memoryRecord,
     nextStatus: "important",
     nextNote: "운영 통제를 우선 확인",
   });
@@ -52,9 +52,9 @@ test("메모리 영향 미리보기 후 원본을 훼손하지 않고 변경한�
     "2026-07-25T01:00:00.000Z",
   );
 
-  assert.equal(memoryItem.status, "tracking");
-  assert.equal(updated[0].status, "important");
+  assert.equal(memoryRecord.managementState, "tracking");
+  assert.equal(updated[0].managementState, "important");
   assert.equal(updated[0].priority, 90);
   assert.match(preview.promptImpact, /가장 높은 우선순위/);
-  assert.match(updated[0].note ?? "", /운영 통제/);
+  assert.match(updated[0].managementNote ?? "", /운영 통제/);
 });

@@ -23,23 +23,17 @@ Schedio의 주 기능인 `일정 실행 → 고정된 프롬프트·메모리로
 
 ## 알려진 예외와 외부 게이트
 
-### Deprecated 일괄 승인 API
+### 레거시 API 정리
 
-다음 호환 endpoint는 내부적으로 proposal을 만들지만 같은 요청에서 즉시 승인한다.
-
-- `POST /api/automations/:id/memory-events`
-- `POST /api/runs/:id/updates`
-- `POST /api/automations/:id/memory/restore`
-
-제품 UI는 이 경로를 호출하지 않고 canonical preview → approve API를 사용한다. 따라서 주 사용자 흐름은 설계에 부합하지만, “모든 클라이언트가 반드시 서로 다른 두 요청으로 승인한다”는 절대 조건에는 호환 예외가 남아 있다. 신규 호출자를 추가하지 말고, 기존 외부 클라이언트 마이그레이션 후 별도 명시적 작업으로 제거한다.
+일괄 변경·복원과 동기 export HTTP 경로는 2026-07-27에 제거했다. 현재 UI와 client는 `MemoryRecord`, 영속 preview proposal, 별도 approve, 비동기 export만 사용한다. 이전 D1 저장 행을 범용 record로 읽는 내부 migration adapter는 이력 보존을 위해 유지되지만 현재 API 응답·입력에는 노출하지 않는다. 전체 route/method 목록과 제거 경로 부재는 API 계약 테스트가 검증한다.
 
 ### 원격 출시 증거
 
-로컬 simulator, 빌드, D1/R2 통합, 브라우저 E2E와 보안 검사는 통과했다. 실제 `OPENAI_API_KEY`를 사용하는 실모델 평가와 운영 동등 스테이징의 예약 실행·장애·복원·롤백 리허설은 자격 증명과 원격 환경이 필요한 외부 게이트다. 로컬 완료와 혼동하지 않는다.
+로컬 simulator, 빌드, D1/R2 통합, 브라우저 E2E와 보안 검사는 통과했다. Codex CLI 0.144.4의 실제 `gpt-5.6-sol` 호출로 Generic 연구, User-defined 설비, Predefined 포트폴리오 세 사례의 사실/추론 분리, 불확실성, 범용 메모리 제안과 금융 안전 경계를 확인했다. 이는 모델 품질 표본 검증이며 애플리케이션 Model Gateway의 원격 end-to-end를 대체하지 않는다. 운영 동등 스테이징의 예약 실행·장애·복원·롤백 리허설은 별도 외부 게이트다.
 
 ## 정합성 유지 규칙
 
 - 이 문서는 현재 상태 요약이며 상위 설계를 대체하지 않는다.
 - 구현 변경 시 관련 설계 행, API 계약, 테스트 근거를 같은 작업에서 갱신한다.
-- 호환 예외나 외부 게이트가 해소되면 근거 테스트와 함께 이 문서에서 제거한다.
+- 외부 게이트가 해소되면 근거와 함께 이 문서를 갱신한다.
 - 정합성 판정은 문구가 아니라 현재 코드와 실행된 검증 결과를 기준으로 한다.

@@ -8,7 +8,7 @@
 
 1. [코어 제품 설계](./SCHEDIO_CORE_DESIGN.md): 제품 목표, 사용자 흐름, 완료 기준을 정의한다.
 2. [범용 런타임 아키텍처](./UNIVERSAL_RUNTIME_ARCHITECTURE.md): DomainDefinition, DomainPack, 범용 메모리, 증거, 실행 재현성의 기술 불변조건을 정의한다. 메모리·도메인 기술 계약이 코어 문서의 과거 표현과 충돌하면 이 문서가 우선한다.
-3. [API 계약](./API.md): 현재 HTTP 경계와 deprecated 호환 경로를 정의한다.
+3. [API 계약](./API.md): 현재 HTTP 경계, 전체 route 목록과 UI 기능 커버리지를 정의한다.
 4. [운영·복구 런북](./OPERATIONS.md): 마이그레이션, 보존, 장애 대응, 외부 출시 게이트를 정의한다.
 5. [아키텍처 정합성](./ARCHITECTURE_CONFORMANCE.md): 설계와 현재 구현의 추적 결과 및 알려진 예외를 기록한다.
 

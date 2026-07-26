@@ -1,7 +1,7 @@
 # Schedio 범용 도메인·메모리 런타임 아키텍처
 
 > 구현 기준일: 2026-07-27
-> 상태: 로컬 출시 게이트 통과, 실제 모델 평가와 원격 스테이징 리허설 대기
+> 상태: 로컬 출시 게이트와 Codex CLI 실제 모델 표본 검증 통과, 원격 스테이징 리허설 대기
 
 ## 1. 설계 목표
 
@@ -102,17 +102,17 @@ D1은 26개 범용 테이블의 기준 저장소다. 도메인 전용 테이블�
 - 메모리·승인·감사: `memory_records`, `memory_mutation_proposals`, `memory_record_events`, `memory_snapshots`, `user_updates`, `user_update_memory_record_events`
 - 실행·재현: `automation_triggers`, `run_intents`, `execution_runs`, `execution_checkpoints`, `evidence_snapshots`, `result_artifacts`, `replay_scenarios`
 - 전달·평가: `delivery_targets`, `delivery_attempts`, `evaluation_suites`, `evaluation_runs`
-- 운영·호환: legacy memory tables, `attention_items`, `operation_events`
+- 운영·이전 데이터 승격: legacy memory tables, `attention_items`, `operation_events`
 - 데이터 수명주기: `data_lifecycle_jobs`
 
 큰 원본과 비동기 export는 R2에 저장한다. D1은 object ref와 content hash를 보존한다. R2 삭제 실패는 `r2_delete` tombstone job으로 남아 최대 5회 백오프 재시도된다.
 
 ## 7. 호환성과 외부 출시 게이트
 
-Legacy 자동화는 명시적인 compatibility adapter에서만 Generic 계약으로 승격한다. pack 누락을 조용히 Generic으로 대체하지 않는다. 기존 동기 JSON export와 legacy memory API는 deprecated 하위 호환 경로로 유지하며 제품 UI에서는 호출하지 않는다.
+Legacy 저장 행은 내부 migration adapter에서만 Generic 계약으로 승격한다. 현재 HTTP·클라이언트 계약은 canonical `MemoryRecord`와 preview → approve, 비동기 export만 제공한다. pack 누락을 조용히 Generic으로 대체하지 않는다.
 
 로컬 simulator, D1/R2 통합, 백업 복구, Playwright와 보안 audit는 자동 검증한다. 다음 항목은 외부 환경이 필요하므로 완료로 간주하지 않는다.
 
-- 실제 OpenAI 자격 증명으로 대표 domain의 품질·지연·비용 평가
+- 애플리케이션 Model Gateway를 통한 대표 domain의 원격 품질·지연·비용 end-to-end 평가
 - 원격 D1/R2 스테이징 마이그레이션·복구·배포 롤백 리허설
 - public HTTP adapter의 DNS rebinding을 포함한 네트워크 egress 정책 검증

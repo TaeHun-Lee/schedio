@@ -155,11 +155,15 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     outputTemplate: "briefing",
     initialPromptInstruction: "AI 제품 변경을 공식 출처와 함께 분석하세요.",
     initialOutputInstruction: "결론, 변경점, 행동과 출처를 구조화하세요.",
-    initialMemoryItems: [{
-      subject: "기업용 AI 에이전트",
-      status: "tracking",
+    initialMemoryRecords: [{
+      namespace: "research",
+      recordType: "topic",
+      key: "enterprise-ai-agents",
+      label: "기업용 AI 에이전트",
+      value: { objective: "운영 배포 사례 확인" },
+      managementState: "tracking",
       priority: 70,
-      note: "운영 배포 사례 확인",
+      tags: ["ai"],
     }],
     activate: true,
   };
@@ -181,9 +185,8 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   const automationId = workspace.automation.id;
   assert.equal(workspace.promptVersions.length, 1);
   assert.equal(workspace.memorySnapshots.length, 1);
-  assert.equal(workspace.memoryItems.length, 1);
   assert.equal(workspace.memoryRecords.length, 1);
-  assert.equal(workspace.memoryRecords[0].recordType, "note");
+  assert.equal(workspace.memoryRecords[0].recordType, "topic");
   assert.equal(workspace.domainDefinition.kind, "generic");
   assert.equal(workspace.memorySchema.mode, "schemaless");
 
@@ -246,23 +249,41 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.equal(workspace.automation.promptVersion, 2);
   assert.equal(workspace.promptVersions[0].previousVersionId, workspace.promptVersions[1].id);
 
-  const memoryUpdated = await request(
-    `/api/automations/${automationId}/memory-events`,
+  const currentRecord = workspace.memoryRecords[0];
+  const memoryUpdatePreview = await request(
+    `/api/automations/${automationId}/memory-mutations/preview`,
     {
       method: "POST",
       body: JSON.stringify({
         expectedRevision: workspace.automation.revision,
         expectedMemoryVersion: workspace.automation.memoryVersion,
-        memoryItemId: workspace.memoryItems[0].id,
-        nextStatus: "important",
-        nextPriority: 95,
-        nextNote: "운영 통제와 비용을 우선 확인",
+        expectedSchemaVersion: workspace.automation.memorySchemaVersion,
+        operations: [{
+          operation: "replace",
+          recordId: currentRecord.id,
+          namespace: currentRecord.namespace,
+          recordType: currentRecord.recordType,
+          key: currentRecord.key,
+          label: currentRecord.label,
+          value: currentRecord.value,
+          managementState: "important",
+          managementNote: "운영 통제와 비용을 우선 확인",
+          priority: 95,
+          tags: currentRecord.tags,
+        }],
         source: "user",
       }),
     },
   );
-  assert.equal(memoryUpdated.response.status, 200);
-  workspace = memoryUpdated.body;
+  assert.equal(memoryUpdatePreview.response.status, 201);
+  assert.equal(memoryUpdatePreview.body.status, "pending");
+  assert.equal((await request(`/api/automations/${automationId}`)).body.automation.memoryVersion, 1);
+  const memoryUpdateApproved = await request(
+    `/api/automations/${automationId}/memory-mutations/${memoryUpdatePreview.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(memoryUpdateApproved.response.status, 200);
+  workspace = (await request(`/api/automations/${automationId}`)).body;
   assert.equal(workspace.automation.memoryVersion, 2);
   assert.equal(workspace.memoryEvents[0].actorId, ownerEmail);
   assert.equal(workspace.memoryEvents[0].before.managementState, "tracking");
@@ -679,21 +700,18 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   const downloadedExport = await request(`/api/exports/${exportJob.body.id}/download`);
   assert.equal(downloadedExport.body.schemaVersion, 4);
 
-  const exportResult = await request(`/api/automations/${automationId}/export`);
-  assert.equal(exportResult.response.status, 200);
-  assert.equal(exportResult.body.automation.id, automationId);
-  assert.equal(exportResult.body.schemaVersion, 4);
-  assert.equal(exportResult.body.memoryRecords.length, 1);
-  assert.equal(exportResult.body.domainDefinitionVersions.length, 3);
-  assert.equal(exportResult.body.memorySchemaVersions.length, 3);
-  assert.ok(exportResult.body.evidenceSnapshots.length >= 5);
-  assert.ok(exportResult.body.executionCheckpoints.length >= 5);
-  assert.ok(exportResult.body.automationTriggers.length >= 3);
-  assert.ok(exportResult.body.replayScenarios.length >= 1);
-  assert.ok(exportResult.body.deliveryAttempts.length >= 1);
-  assert.ok(exportResult.body.evaluationRuns.length >= 1);
-  assert.ok(exportResult.body.resultArtifacts[0].rawOutput);
-  assert.ok(exportResult.body.userUpdateMemoryRecordEvents.length >= 1);
+  assert.equal(downloadedExport.body.automation.id, automationId);
+  assert.equal(downloadedExport.body.memoryRecords.length, 1);
+  assert.equal(downloadedExport.body.domainDefinitionVersions.length, 3);
+  assert.equal(downloadedExport.body.memorySchemaVersions.length, 3);
+  assert.ok(downloadedExport.body.evidenceSnapshots.length >= 5);
+  assert.ok(downloadedExport.body.executionCheckpoints.length >= 5);
+  assert.ok(downloadedExport.body.automationTriggers.length >= 3);
+  assert.ok(downloadedExport.body.replayScenarios.length >= 1);
+  assert.ok(downloadedExport.body.deliveryAttempts.length >= 1);
+  assert.ok(downloadedExport.body.evaluationRuns.length >= 1);
+  assert.ok(downloadedExport.body.resultArtifacts[0].rawOutput);
+  assert.ok(downloadedExport.body.userUpdateMemoryRecordEvents.length >= 1);
 
   const portfolioDraft = {
     ...draft,
@@ -707,7 +725,6 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       memorySchemaMode: "json_schema",
       dataRequirements: ["portfolio_state", "market_context"],
     },
-    initialMemoryItems: [],
     initialMemoryRecords: [{
       namespace: "my-assets",
       recordType: "transaction",
@@ -764,7 +781,14 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   portfolioWorkspace = (await request(`/api/automations/${portfolioId}`)).body;
   assert.equal(portfolioWorkspace.automation.memoryVersion, 2);
   assert.equal(portfolioWorkspace.memoryRecords.filter((record) => record.recordType === "transaction").length, 2);
-  const portfolioExport = await request(`/api/automations/${portfolioId}/export`);
+  const portfolioExportJob = await request(`/api/automations/${portfolioId}/export`, {
+    method: "POST",
+    headers: { "idempotency-key": "integration-portfolio-export-1" },
+  });
+  assert.equal(portfolioExportJob.response.status, 202);
+  assert.equal((await request("/internal/data-lifecycle/process", { method: "POST" })).response.status, 200);
+  assert.equal((await request(`/api/exports/${portfolioExportJob.body.id}`)).body.status, "succeeded");
+  const portfolioExport = await request(`/api/exports/${portfolioExportJob.body.id}/download`);
   assert.ok(portfolioExport.body.evidenceSnapshots[0].itemsJson.length >= 1);
 
   const clonedDomain = await request(`/api/automations/${portfolioId}/domain`, {
@@ -808,7 +832,6 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     ...draft,
     name: `Closed Loop ${Date.now()}`,
     description: "두 실행 메모리 폐루프 통합 검증",
-    initialMemoryItems: [],
     initialMemoryRecords: [{
       namespace: "research",
       recordType: "note",

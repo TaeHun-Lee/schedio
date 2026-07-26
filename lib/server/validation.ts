@@ -95,7 +95,14 @@ export function validateCreateAutomation(
   if (!value || typeof value !== "object") {
     throw new AppError("VALIDATION_ERROR", "자동화 입력이 필요합니다.", 400);
   }
-  const input = value as Partial<CreateAutomationInput>;
+  const input = value as Partial<CreateAutomationInput> & { initialMemoryItems?: unknown };
+  if (Object.prototype.hasOwnProperty.call(input, "initialMemoryItems")) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "initialMemoryItems는 제거되었습니다. initialMemoryRecords를 사용하세요.",
+      400,
+    );
+  }
   if (!input.scheduleKind || !scheduleKinds.has(input.scheduleKind)) {
     throw new AppError("VALIDATION_ERROR", "지원하지 않는 반복 규칙입니다.", 400);
   }
@@ -119,45 +126,14 @@ export function validateCreateAutomation(
     throw new AppError("VALIDATION_ERROR", `일정 설정이 올바르지 않습니다: ${code}`, 400);
   }
 
-  const initialMemoryItems = Array.isArray(input.initialMemoryItems)
-    ? input.initialMemoryItems
-    : [];
-  if (initialMemoryItems.length > 50) {
-    throw new AppError("VALIDATION_ERROR", "초기 메모리는 최대 50개입니다.", 400);
-  }
-  const subjects = new Set<string>();
-  const memoryItems = initialMemoryItems.map((item) => {
-    const subject = cleanText(item.subject, "메모리 주제", 160);
-    const normalized = subject.toLocaleLowerCase();
-    if (subjects.has(normalized)) {
-      throw new AppError("VALIDATION_ERROR", "메모리 주제가 중복되었습니다.", 400);
-    }
-    subjects.add(normalized);
-    if (!memoryStatuses.has(item.status)) {
-      throw new AppError("VALIDATION_ERROR", "메모리 상태가 올바르지 않습니다.", 400);
-    }
-    const priority = Number(item.priority);
-    if (!Number.isInteger(priority) || priority < 0 || priority > 100) {
-      throw new AppError("VALIDATION_ERROR", "우선순위는 0~100 정수여야 합니다.", 400);
-    }
-    return {
-      subject,
-      status: item.status,
-      priority,
-      note: typeof item.note === "string"
-        ? item.note.trim().slice(0, 1_000) || undefined
-        : undefined,
-    };
-  });
-
   const initialMemoryRecords = Array.isArray(input.initialMemoryRecords)
     ? input.initialMemoryRecords
-    : undefined;
-  if (initialMemoryRecords && initialMemoryRecords.length > 50) {
+    : [];
+  if (initialMemoryRecords.length > 50) {
     throw new AppError("VALIDATION_ERROR", "초기 메모리 레코드는 최대 50개입니다.", 400);
   }
   const recordIdentities = new Set<string>();
-  const memoryRecords = initialMemoryRecords?.map((record) => {
+  const memoryRecords = initialMemoryRecords.map((record) => {
     const namespace = cleanText(record.namespace, "메모리 namespace", 120);
     const recordType = cleanText(record.recordType, "메모리 recordType", 120);
     const key = cleanOptionalText(record.key, "메모리 key", 160);
@@ -289,7 +265,6 @@ export function validateCreateAutomation(
     ),
     domain,
     initialMemoryRecords: memoryRecords,
-    initialMemoryItems: memoryItems,
     activate: Boolean(input.activate),
   };
 }

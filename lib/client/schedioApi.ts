@@ -7,7 +7,6 @@ import type {
   DomainPackDescriptor,
   ExecutionRun,
   FeedbackSubmission,
-  MemoryStatus,
   MemoryMutationProposal,
   PreviewDomainChangeInput,
   PreviewMemoryMutationInput,
@@ -186,10 +185,6 @@ export const schedioApi = {
     });
   },
 
-  exportUrl(id: string) {
-    return `/api/automations/${encodeURIComponent(id)}/export`;
-  },
-
   createExportJob(id: string, idempotencyKey: string) {
     return api<DataLifecycleJob>(`/api/automations/${encodeURIComponent(id)}/export`, {
       method: "POST",
@@ -225,36 +220,6 @@ export const schedioApi = {
   }) {
     return api<AutomationWorkspacePayload>(
       `/api/automations/${id}/prompts/restore`,
-      { method: "POST", body: JSON.stringify(input) },
-    );
-  },
-
-  /** @deprecated Import/legacy clients only. Product UI uses previewRunFeedback. */
-  updateMemory(id: string, input: {
-    expectedRevision: number;
-    expectedMemoryVersion: number;
-    memoryItemId?: string;
-    subject?: string;
-    nextStatus: MemoryStatus;
-    nextNote?: string;
-    nextPriority?: number;
-    runId?: string;
-    resultItemId?: string;
-    source?: "user" | "result_suggestion";
-  }) {
-    return api<AutomationWorkspacePayload>(
-      `/api/automations/${id}/memory-events`,
-      { method: "POST", body: JSON.stringify(input) },
-    );
-  },
-
-  restoreMemory(id: string, input: {
-    version: number;
-    expectedRevision: number;
-    expectedMemoryVersion: number;
-  }) {
-    return api<AutomationWorkspacePayload>(
-      `/api/automations/${id}/memory/restore`,
       { method: "POST", body: JSON.stringify(input) },
     );
   },

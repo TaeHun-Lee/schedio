@@ -25,12 +25,9 @@ import {
 import type { RequestActor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
 import {
-  applyLegacyMemoryChange,
-  approveMemoryMutation,
   draftInitialMemoryKernel,
   initialMemoryKernelStatements,
   loadMemoryKernel,
-  previewMemoryRestore,
 } from "@/lib/server/memoryKernelRepository";
 import type {
   AttentionItem,
@@ -41,7 +38,6 @@ import type {
   CreateAutomationInput,
   DashboardPayload,
   ExecutionRun,
-  MemoryStatus,
   PromptVersion,
   UserUpdate,
   UpdateAutomationInput,
@@ -974,50 +970,4 @@ export async function restorePromptVersion(
     input.expectedRevision,
     input.expectedPromptVersion,
   );
-}
-
-export interface ApplyMemoryChangeInput {
-  expectedRevision: number;
-  expectedMemoryVersion: number;
-  memoryItemId?: string;
-  subject?: string;
-  nextStatus: MemoryStatus;
-  nextNote?: string;
-  nextPriority?: number;
-  runId?: string;
-  resultItemId?: string;
-  source?: "user" | "result_suggestion";
-}
-
-/**
- * Compatibility command for existing clients. The request itself is treated as
- * explicit approval, but the kernel still persists and validates a proposal
- * before applying it. New clients should use the preview/approve endpoints.
- */
-export async function applyMemoryChange(
-  actor: RequestActor,
-  automationId: string,
-  input: ApplyMemoryChangeInput,
-) {
-  await applyLegacyMemoryChange(actor, automationId, input);
-  return getAutomationWorkspace(actor, automationId);
-}
-
-/** Compatibility command; new clients preview a restore and approve its proposal. */
-export async function restoreMemoryVersion(
-  actor: RequestActor,
-  automationId: string,
-  input: {
-    version: number;
-    expectedRevision: number;
-    expectedMemoryVersion: number;
-  },
-) {
-  const automationRow = await assertOwnedAutomation(actor, automationId);
-  const proposal = await previewMemoryRestore(actor, automationId, {
-    ...input,
-    expectedSchemaVersion: automationRow.memorySchemaVersion,
-  });
-  await approveMemoryMutation(actor, automationId, proposal.id);
-  return getAutomationWorkspace(actor, automationId);
 }

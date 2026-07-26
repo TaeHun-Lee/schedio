@@ -237,7 +237,7 @@ export interface ExecutionRun {
 
 export interface PendingMemoryUpdate {
   resultItemId: string;
-  memoryItemId: string;
+  memoryRecordId: string;
   subject: string;
   previousStatus: MemoryStatus;
   nextStatus: MemoryStatus;
@@ -309,8 +309,6 @@ export interface AutomationWorkspacePayload {
   memoryRecords: MemoryRecord[];
   memoryMutationProposals: MemoryMutationProposal[];
   domainPacks: DomainPackDescriptor[];
-  /** @deprecated Compatibility projection of memoryRecords. */
-  memoryItems: MemoryItem[];
   memorySnapshots: MemorySnapshot[];
   runs: ExecutionRun[];
   runsNextCursor?: string;
@@ -358,7 +356,7 @@ export interface CreateAutomationInput {
     validationRules?: DeclarativeValidationRule[];
     feedbackMappings?: DeclarativeFeedbackMapping[];
   };
-  initialMemoryRecords?: Array<{
+  initialMemoryRecords: Array<{
     namespace: string;
     recordType: string;
     key?: string;
@@ -367,13 +365,6 @@ export interface CreateAutomationInput {
     managementState: MemoryManagementState;
     priority: number;
     tags?: string[];
-  }>;
-  /** @deprecated Compatibility input converted to generic note records. */
-  initialMemoryItems: Array<{
-    subject: string;
-    status: MemoryStatus;
-    priority: number;
-    note?: string;
   }>;
   activate: boolean;
 }

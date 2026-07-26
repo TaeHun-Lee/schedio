@@ -595,7 +595,7 @@ API는 화면 단위가 아니라 도메인 명령과 조회 단위로 나눈다
 | 결과 피드백 변경 미리보기 | `POST /api/runs/:id/feedback/preview` |
 | 확인 필요 작업 처리 | `POST /api/attention-items/:id/actions` |
 
-`POST /api/automations/:id/memory-events`, `POST /api/runs/:id/updates`, `POST /api/automations/:id/memory/restore`는 하위 호환을 위해 유지하는 일괄 승인형 deprecated endpoint이며 제품 UI는 호출하지 않는다. canonical 복원도 미리보기에서 받은 proposal을 공통 승인 API로 적용한다.
+이전 일괄 변경·복원 endpoint는 제거한다. canonical 복원도 미리보기에서 받은 proposal을 공통 승인 API로 적용하며, 현재 제품 API는 모든 메모리 변경에 별도 승인을 요구한다.
 
 ### 11.3 내부 실행 API
 

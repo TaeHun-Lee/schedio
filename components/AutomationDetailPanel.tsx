@@ -137,10 +137,10 @@ export function AutomationDetailPanel({
   }
 
   function proposeUpdate(item: ResultItem, nextStatus: MemoryStatus) {
-    const memoryItem = workspace.memoryItems.find(
+    const memoryRecord = workspace.memoryRecords.find(
       (memory) => memory.id === item.memoryRecordId,
-    ) ?? workspace.memoryItems.find((memory) => memory.subject === item.subject);
-    if (!memoryItem) {
+    ) ?? workspace.memoryRecords.find((memory) => memory.label === item.subject);
+    if (!memoryRecord) {
       setTab("memory");
       onMessage("연결된 메모리가 없습니다. 먼저 메모리 탭에서 추적 항목을 추가해 주세요.", "error");
       return;
@@ -148,7 +148,7 @@ export function AutomationDetailPanel({
     setPendingUpdate({
       ...createMemoryUpdatePreview({
         resultItemId: item.id,
-        memoryItem,
+        memoryRecord,
         nextStatus,
       }),
       expectedMemoryVersion: automation.memoryVersion,
@@ -161,7 +161,7 @@ export function AutomationDetailPanel({
       "feedback-preview",
       () => schedioApi.previewRunFeedback(resultRun.id, {
         mode: "status_note",
-        targetRecordId: pendingUpdate.memoryItemId,
+        targetRecordId: pendingUpdate.memoryRecordId,
         managementState: pendingUpdate.nextStatus,
         managementNote: pendingUpdate.nextNote,
         resultItemId: pendingUpdate.resultItemId,
@@ -335,7 +335,7 @@ export function AutomationDetailPanel({
             automation={automation}
             run={selectedRun}
             runs={workspace.runs}
-            memoryItems={workspace.memoryItems}
+            memoryRecords={workspace.memoryRecords}
             memorySnapshots={workspace.memorySnapshots}
             memoryEvents={workspace.memoryEvents}
             promptVersions={workspace.promptVersions}
@@ -599,13 +599,6 @@ function AutomationSettingsForm({
           {busy === "automation-export" ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
           안전한 내보내기
         </button>
-        <a
-          className="secondary-button"
-          href={schedioApi.exportUrl(automation.id)}
-          download
-        >
-          즉시 JSON
-        </a>
         <button className="secondary-button danger-button" type="button" onClick={() => void onArchive()} disabled={Boolean(busy)}>
           <Archive size={14} aria-hidden="true" /> 보관
         </button>
