@@ -1,17 +1,33 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, lte } from "drizzle-orm";
 import { getD1, getDb } from "@/db";
 import {
   attentionItems,
+  automationTriggers,
+  dataLifecycleJobs,
+  deliveryAttempts,
+  deliveryTargets,
+  domainDefinitionVersions,
+  evaluationRuns,
+  evaluationSuites,
+  evidenceSnapshots,
+  executionCheckpoints,
   executionRuns,
   memoryEvents,
   memoryItems,
+  memoryMutationProposals,
+  memoryRecordEvents,
+  memoryRecords,
+  memorySchemaVersions,
   memorySnapshots,
   operationEvents,
   promptVersions,
+  replayScenarios,
   resultArtifacts,
+  runIntents,
   userUpdates,
 } from "@/db/schema";
 import type { RequestActor } from "@/lib/server/auth";
+import type { DataLifecycleJob } from "@/types/platform";
 import { AppError } from "@/lib/server/errors";
 import { getRuntimeEnv } from "@/lib/server/runtimeEnv";
 import {
@@ -26,6 +42,103 @@ export const DATA_RETENTION_POLICY = {
   structuredAutomationData: "until_user_deletion",
 } as const;
 
+async function sha256(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function mapLifecycleJob(row: typeof dataLifecycleJobs.$inferSelect): DataLifecycleJob {
+  return {
+    id: row.id,
+    automationId: row.automationId ?? undefined,
+    jobType: row.jobType,
+    status: row.status,
+    resultRef: row.resultRef ?? undefined,
+    contentHash: row.contentHash ?? undefined,
+    attempts: row.attempts,
+    errorCode: row.errorCode ?? undefined,
+    createdAt: row.createdAt,
+    completedAt: row.completedAt ?? undefined,
+  };
+}
+
+export async function createAutomationExportJob(
+  actor: RequestActor,
+  automationId: string,
+  idempotencyKey?: string,
+) {
+  await assertOwnedAutomation(actor, automationId);
+  const key = `automation-export:${automationId}:${(idempotencyKey?.trim() || crypto.randomUUID()).slice(0, 128)}`;
+  const existing = await getDb().select().from(dataLifecycleJobs)
+    .where(eq(dataLifecycleJobs.idempotencyKey, key)).limit(1);
+  if (existing[0]) return mapLifecycleJob(existing[0]);
+  const now = new Date().toISOString();
+  const id = createId("data-job");
+  await getDb().insert(dataLifecycleJobs).values({
+    id,
+    workspaceId: actor.workspaceId,
+    ownerId: actor.ownerId,
+    automationId,
+    jobType: "automation_export",
+    idempotencyKey: key,
+    status: "pending",
+    payloadJson: { automationId },
+    attempts: 0,
+    availableAt: now,
+    createdAt: now,
+  }).onConflictDoNothing();
+  const rows = await getDb().select().from(dataLifecycleJobs)
+    .where(eq(dataLifecycleJobs.idempotencyKey, key)).limit(1);
+  return mapLifecycleJob(rows[0]);
+}
+
+export async function getDataLifecycleJob(actor: RequestActor, jobId: string) {
+  const rows = await getDb().select().from(dataLifecycleJobs).where(and(
+    eq(dataLifecycleJobs.id, jobId),
+    eq(dataLifecycleJobs.ownerId, actor.ownerId),
+    eq(dataLifecycleJobs.workspaceId, actor.workspaceId),
+  )).limit(1);
+  if (!rows[0]) throw new AppError("DATA_JOB_NOT_FOUND", "데이터 작업을 찾을 수 없습니다.", 404);
+  return mapLifecycleJob(rows[0]);
+}
+
+export async function downloadAutomationExport(actor: RequestActor, jobId: string) {
+  const job = await getDataLifecycleJob(actor, jobId);
+  if (job.jobType !== "automation_export" || job.status !== "succeeded" || !job.resultRef) {
+    throw new AppError("EXPORT_NOT_READY", "내보내기 파일이 아직 준비되지 않았습니다.", 409, true);
+  }
+  const object = await getRuntimeEnv().ARTIFACTS?.get(job.resultRef);
+  if (!object) throw new AppError("EXPORT_OBJECT_NOT_FOUND", "내보내기 파일을 찾을 수 없습니다.", 404);
+  return object.text();
+}
+
+async function enqueueR2Deletion(input: {
+  actor: RequestActor;
+  refs: string[];
+  artifactId?: string;
+}) {
+  if (!input.refs.length) return;
+  const normalizedRefs = [...new Set(input.refs)].sort();
+  const digest = await sha256(JSON.stringify({ refs: normalizedRefs, artifactId: input.artifactId ?? null }));
+  const now = new Date().toISOString();
+  await getDb().insert(dataLifecycleJobs).values({
+    id: createId("data-job"),
+    workspaceId: input.actor.workspaceId,
+    ownerId: input.actor.ownerId,
+    automationId: null,
+    jobType: "r2_delete",
+    idempotencyKey: `r2-delete:${digest}`,
+    status: "pending",
+    payloadJson: {
+      refs: normalizedRefs,
+      ...(input.artifactId ? { artifactId: input.artifactId } : {}),
+    },
+    attempts: 0,
+    availableAt: now,
+    createdAt: now,
+  }).onConflictDoNothing();
+}
+
 export async function exportAutomationData(
   actor: RequestActor,
   automationId: string,
@@ -34,6 +147,11 @@ export async function exportAutomationData(
   const db = getDb();
   const [
     prompts,
+    domainDefinitions,
+    memorySchemas,
+    records,
+    mutationProposals,
+    recordEvents,
     items,
     events,
     snapshots,
@@ -41,9 +159,25 @@ export async function exportAutomationData(
     updates,
     attention,
     operations,
+    triggers,
+    intents,
+    checkpoints,
+    replays,
+    targets,
+    suites,
   ] = await Promise.all([
     db.select().from(promptVersions)
       .where(eq(promptVersions.automationId, automationId)),
+    db.select().from(domainDefinitionVersions)
+      .where(eq(domainDefinitionVersions.automationId, automationId)),
+    db.select().from(memorySchemaVersions)
+      .where(eq(memorySchemaVersions.automationId, automationId)),
+    db.select().from(memoryRecords)
+      .where(eq(memoryRecords.automationId, automationId)),
+    db.select().from(memoryMutationProposals)
+      .where(eq(memoryMutationProposals.automationId, automationId)),
+    db.select().from(memoryRecordEvents)
+      .where(eq(memoryRecordEvents.automationId, automationId)),
     db.select().from(memoryItems)
       .where(eq(memoryItems.automationId, automationId)),
     db.select().from(memoryEvents)
@@ -62,11 +196,37 @@ export async function exportAutomationData(
         eq(operationEvents.ownerId, actor.ownerId),
         eq(operationEvents.workspaceId, actor.workspaceId),
       )),
+    db.select().from(automationTriggers)
+      .where(eq(automationTriggers.automationId, automationId)),
+    db.select().from(runIntents)
+      .where(eq(runIntents.automationId, automationId)),
+    db.select().from(executionCheckpoints)
+      .where(eq(executionCheckpoints.automationId, automationId)),
+    db.select().from(replayScenarios)
+      .where(eq(replayScenarios.automationId, automationId)),
+    db.select().from(deliveryTargets)
+      .where(eq(deliveryTargets.automationId, automationId)),
+    db.select().from(evaluationSuites)
+      .where(eq(evaluationSuites.automationId, automationId)),
   ]);
   const runIds = runs.map((run) => run.id);
   const artifacts = runIds.length
     ? await db.select().from(resultArtifacts)
         .where(inArray(resultArtifacts.runId, runIds))
+    : [];
+  const evidence = runIds.length
+    ? await db.select().from(evidenceSnapshots)
+        .where(inArray(evidenceSnapshots.runId, runIds))
+    : [];
+  const targetIds = targets.map((target) => target.id);
+  const attempts = targetIds.length
+    ? await db.select().from(deliveryAttempts)
+        .where(inArray(deliveryAttempts.targetId, targetIds))
+    : [];
+  const suiteIds = suites.map((suite) => suite.id);
+  const suiteRuns = suiteIds.length
+    ? await db.select().from(evaluationRuns)
+        .where(inArray(evaluationRuns.suiteId, suiteIds))
     : [];
   const r2 = getRuntimeEnv().ARTIFACTS;
   const exportedArtifacts = await Promise.all(artifacts.map(async (artifact) => {
@@ -84,20 +244,115 @@ export async function exportAutomationData(
   }));
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 3,
     exportedAt: new Date().toISOString(),
     retentionPolicy: DATA_RETENTION_POLICY,
     automation,
     promptVersions: prompts,
+    domainDefinitionVersions: domainDefinitions,
+    memorySchemaVersions: memorySchemas,
+    memoryRecords: records,
+    memoryMutationProposals: mutationProposals,
+    memoryRecordEvents: recordEvents,
     memoryItems: items,
     memoryEvents: events,
     memorySnapshots: snapshots,
     executionRuns: runs,
+    evidenceSnapshots: evidence,
     resultArtifacts: exportedArtifacts,
     userUpdates: updates,
     attentionItems: attention,
     operationEvents: operations,
+    automationTriggers: triggers,
+    runIntents: intents,
+    executionCheckpoints: checkpoints,
+    replayScenarios: replays,
+    deliveryTargets: targets,
+    deliveryAttempts: attempts,
+    evaluationSuites: suites,
+    evaluationRuns: suiteRuns,
   };
+}
+
+export async function processDataLifecycleJobs(
+  nowIso = new Date().toISOString(),
+  limit = 10,
+) {
+  const rows = await getDb().select().from(dataLifecycleJobs).where(and(
+    eq(dataLifecycleJobs.status, "pending"),
+    lte(dataLifecycleJobs.availableAt, nowIso),
+  )).limit(Math.min(Math.max(limit, 1), 25));
+  let succeeded = 0;
+  let failed = 0;
+  for (const job of rows) {
+    const claimed = await getD1().prepare(
+      `UPDATE data_lifecycle_jobs
+       SET status = 'running', started_at = ?, attempts = attempts + 1
+       WHERE id = ? AND status = 'pending'`,
+    ).bind(nowIso, job.id).run();
+    if (!claimed.meta.changes) continue;
+    try {
+      const r2 = getRuntimeEnv().ARTIFACTS;
+      if (!r2) throw new Error("R2_BINDING_MISSING");
+      if (job.jobType === "automation_export") {
+        const automationId = String(job.payloadJson.automationId ?? job.automationId ?? "");
+        const actor: RequestActor = {
+          ownerId: job.ownerId,
+          workspaceId: job.workspaceId,
+          displayName: job.ownerId,
+        };
+        const data = await exportAutomationData(actor, automationId);
+        const body = JSON.stringify(data);
+        const contentHash = await sha256(body);
+        const ref = `exports/${job.id}.json`;
+        await r2.put(ref, body, {
+          httpMetadata: { contentType: "application/json; charset=utf-8" },
+          customMetadata: { sha256: contentHash },
+        });
+        await getDb().update(dataLifecycleJobs).set({
+          status: "succeeded",
+          resultRef: ref,
+          contentHash,
+          errorCode: null,
+          completedAt: new Date().toISOString(),
+        }).where(eq(dataLifecycleJobs.id, job.id));
+      } else {
+        const refs = Array.isArray(job.payloadJson.refs)
+          ? job.payloadJson.refs.filter((ref): ref is string => typeof ref === "string" && Boolean(ref))
+          : [];
+        if (refs.length) await r2.delete(refs);
+        const artifactId = typeof job.payloadJson.artifactId === "string"
+          ? job.payloadJson.artifactId
+          : undefined;
+        if (artifactId) {
+          await getD1().prepare(
+            `UPDATE result_artifacts
+             SET raw_output = NULL, raw_output_ref = NULL, raw_output_bytes = 0
+             WHERE id = ?`,
+          ).bind(artifactId).run();
+        }
+        await getDb().update(dataLifecycleJobs).set({
+          status: "succeeded",
+          errorCode: null,
+          completedAt: new Date().toISOString(),
+        }).where(eq(dataLifecycleJobs.id, job.id));
+      }
+      succeeded += 1;
+    } catch (error) {
+      const attempts = job.attempts + 1;
+      const retry = attempts < 5;
+      await getDb().update(dataLifecycleJobs).set({
+        status: retry ? "pending" : "failed",
+        errorCode: error instanceof Error ? error.message.slice(0, 120) : "DATA_JOB_FAILED",
+        availableAt: retry
+          ? new Date(Date.parse(nowIso) + 2 ** attempts * 60_000).toISOString()
+          : nowIso,
+        completedAt: retry ? null : new Date().toISOString(),
+      }).where(eq(dataLifecycleJobs.id, job.id));
+      failed += 1;
+    }
+  }
+  return { claimed: rows.length, succeeded, failed };
 }
 
 export async function deleteAutomationPermanently(
@@ -136,21 +391,44 @@ export async function deleteAutomationPermanently(
     .from(resultArtifacts)
     .innerJoin(executionRuns, eq(resultArtifacts.runId, executionRuns.id))
     .where(eq(executionRuns.automationId, automationId));
+  const exportJobRows = await getDb().select({ ref: dataLifecycleJobs.resultRef })
+    .from(dataLifecycleJobs).where(eq(dataLifecycleJobs.automationId, automationId));
   const d1 = getD1();
   const now = new Date().toISOString();
   await d1.batch([
+    d1.prepare(
+      `DELETE FROM delivery_attempts
+       WHERE target_id IN (SELECT id FROM delivery_targets WHERE automation_id = ?)`,
+    ).bind(automationId),
+    d1.prepare(
+      `DELETE FROM evaluation_runs
+       WHERE suite_id IN (SELECT id FROM evaluation_suites WHERE automation_id = ?)`,
+    ).bind(automationId),
+    d1.prepare("DELETE FROM replay_scenarios WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM execution_checkpoints WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM user_updates WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM attention_items WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM evidence_snapshots WHERE automation_id = ?").bind(automationId),
     d1.prepare(
       `DELETE FROM result_artifacts
        WHERE run_id IN (SELECT id FROM execution_runs WHERE automation_id = ?)`,
     ).bind(automationId),
     d1.prepare("DELETE FROM execution_runs WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM run_intents WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM automation_triggers WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM delivery_targets WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM evaluation_suites WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM memory_record_events WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM memory_mutation_proposals WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM memory_records WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM memory_events WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM memory_snapshots WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM memory_items WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM domain_definition_versions WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM memory_schema_versions WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM prompt_versions WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM operation_events WHERE automation_id = ?").bind(automationId),
+    d1.prepare("DELETE FROM data_lifecycle_jobs WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM automations WHERE id = ? AND owner_id = ? AND workspace_id = ?")
       .bind(automationId, actor.ownerId, actor.workspaceId),
     d1.prepare(
@@ -170,11 +448,14 @@ export async function deleteAutomationPermanently(
   const r2 = getRuntimeEnv().ARTIFACTS;
   const refs = artifactRows
     .map((row) => row.ref)
+    .concat(exportJobRows.map((row) => row.ref))
     .filter((ref): ref is string => Boolean(ref));
-  if (r2 && refs.length) {
+  if (refs.length) {
     try {
+      if (!r2) throw new Error("R2_BINDING_MISSING");
       await r2.delete(refs);
     } catch {
+      await enqueueR2Deletion({ actor, refs });
       console.error(JSON.stringify({
         level: "error",
         event: "deleted_automation_r2_cleanup_failed",
@@ -198,19 +479,38 @@ export async function runRetentionSweep(
   ).toISOString();
   const d1 = getD1();
   const expired = await d1.prepare(
-    `SELECT id, raw_output_ref AS rawOutputRef
-     FROM result_artifacts
-     WHERE created_at < ?
-       AND (raw_output IS NOT NULL OR raw_output_ref IS NOT NULL)`,
-  ).bind(rawCutoff).all<{ id: string; rawOutputRef: string | null }>();
+    `SELECT ra.id, ra.raw_output_ref AS rawOutputRef,
+            a.owner_id AS ownerId, a.workspace_id AS workspaceId, a.owner AS displayName
+     FROM result_artifacts ra
+     JOIN execution_runs er ON er.id = ra.run_id
+     JOIN automations a ON a.id = er.automation_id
+     WHERE ra.created_at < ?
+       AND (ra.raw_output IS NOT NULL OR ra.raw_output_ref IS NOT NULL)`,
+  ).bind(rawCutoff).all<{
+    id: string;
+    rawOutputRef: string | null;
+    ownerId: string;
+    workspaceId: string;
+    displayName: string;
+  }>();
   const r2 = getRuntimeEnv().ARTIFACTS;
   let purgedRawOutputs = 0;
 
   for (const artifact of expired.results) {
-    if (artifact.rawOutputRef && r2) {
+    if (artifact.rawOutputRef) {
       try {
+        if (!r2) throw new Error("R2_BINDING_MISSING");
         await r2.delete(artifact.rawOutputRef);
       } catch {
+        await enqueueR2Deletion({
+          actor: {
+            ownerId: artifact.ownerId,
+            workspaceId: artifact.workspaceId,
+            displayName: artifact.displayName,
+          },
+          refs: [artifact.rawOutputRef],
+          artifactId: artifact.id,
+        });
         console.error(JSON.stringify({
           level: "error",
           event: "retention_r2_delete_failed",

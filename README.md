@@ -15,6 +15,11 @@ Schedio는 일정에 맞춰 프롬프트와 현재 메모리를 함께 실행하
 - 실행 이력, 오류 복구, 확인 필요 작업, 운영 지표와 준비 상태 API
 - 소유권 검사, 공통 오류 계약, 비밀 마스킹, 요청 크기·실행량 제한
 - 데이터 보존, 전체 JSON 내보내기, 백업·복구 및 마이그레이션 절차
+- Generic·User-defined·Predefined Domain Pack이 공유하는 범용 메모리 커널
+- JSON Schema/자유형 메모리, 승인 제안, 충돌 rebase·supersede, 전체 계약 복원
+- Evidence Fabric, 안정적인 ResultEnvelope와 citation/freshness 검증
+- Replay Lab, Approval Inbox, event/signed-webhook trigger와 delivery 재시도
+- golden fixture Evaluation Harness와 비동기 R2 export·삭제 tombstone 작업
 
 결제, 실제 외부 데이터 커넥터, Google Drive OAuth 등 설계 문서 밖의 기능은 포함하지 않습니다.
 
@@ -45,10 +50,15 @@ npm run test:security
 ## 주요 경로
 
 - 제품·완료 기준: `SCHEDIO_CORE_DESIGN.md`
+- 범용 런타임과 신규 기능: `UNIVERSAL_RUNTIME_ARCHITECTURE.md`
+- 이번 구현 작업 지시서: `IMPLEMENTATION_DIRECTIVE.md`
 - 운영·복구 런북: `OPERATIONS.md`
 - 도메인 타입: `types/automation.ts`
+- 범용 도메인·메모리 타입: `types/domain.ts`, `types/platform.ts`
 - D1 스키마와 마이그레이션: `db/schema.ts`, `drizzle/`
 - 실행 파이프라인: `lib/server/executionService.ts`
+- 메모리 커널·도메인 registry: `lib/memoryKernel.ts`, `lib/domainRegistry.ts`
+- Evidence·평가: `lib/evidenceFabric.ts`, `lib/resultEvaluator.ts`
 - 데이터·명령 저장소: `lib/server/schedioRepository.ts`
 - 모델 게이트웨이: `lib/server/modelGateway.ts`
 - UI API 계층: `lib/client/schedioApi.ts`

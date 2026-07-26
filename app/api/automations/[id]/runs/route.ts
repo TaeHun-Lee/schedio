@@ -28,7 +28,7 @@ export async function POST(
     const input = await readJson<{
       variables?: Record<string, string>;
     }>(request);
-    return Response.json(await runNow(actor, id, input.variables), {
+    return Response.json(await runNow(actor, id, input.variables, request.headers.get("idempotency-key") ?? undefined), {
       status: 201,
     });
   });

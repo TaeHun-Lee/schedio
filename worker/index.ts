@@ -2,7 +2,7 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { schedulerTick } from "@/lib/server/executionService";
-import { runRetentionSweep } from "@/lib/server/dataLifecycle";
+import { processDataLifecycleJobs, runRetentionSweep } from "@/lib/server/dataLifecycle";
 
 interface Env {
   ASSETS: Fetcher;
@@ -59,16 +59,18 @@ const worker = {
     ctx.waitUntil(
       Promise.all([
         schedulerTick(scheduledAt.toISOString()),
+        processDataLifecycleJobs(scheduledAt.toISOString()),
         scheduledAt.getUTCHours() === 3 && scheduledAt.getUTCMinutes() === 0
           ? runRetentionSweep(scheduledAt)
           : Promise.resolve(undefined),
       ])
-        .then(([result, retention]) => {
+        .then(([result, dataLifecycle, retention]) => {
           console.log(JSON.stringify({
             level: "info",
             event: "scheduler_tick",
             cron: controller.cron,
             ...result,
+            dataLifecycle,
             retention,
           }));
         })

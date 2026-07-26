@@ -895,3 +895,20 @@ flowchart LR
 2. 운영 동등 스테이징에서 예약 실행·모델 실패·구조화 실패·worker 중단·전진 마이그레이션·롤백·D1 복구·배포 롤백 리허설을 수행한다.
 
 절차와 합격 기준은 `OPERATIONS.md` 7장에 고정했다. 현재 판정은 **G1 통과, G3·G4의 로컬 기술 조건 통과, G2의 실모델 평가와 G5의 원격 출시 리허설 대기**다. 선행 Gate가 열려 있으므로 G3·G4를 형식적으로 승인하거나 자격 증명 없는 시뮬레이터 실행을 코어 MVP 완료로 표시하지 않는다.
+
+## 17. 범용 도메인·메모리 런타임 확장 (2026-07-26)
+
+기존 `MemoryItem` 중심 모델 위에 도메인 비종속 `MemoryRecord` 커널을 추가하고 기존 API를 compatibility adapter로 연결했다. 코어와 DB에는 금융·IT·뉴스 전용 분기나 테이블이 없으며, 모든 도메인 동작은 `DomainDefinitionVersion`과 registry에 등록된 `DomainPack`을 통한다.
+
+추가된 주요 계약은 다음과 같다.
+
+- `DomainPackManifest`와 실행별 정확한 pack ref 고정
+- 자유형/JSON Schema 메모리, 관리 상태와 domain value 분리
+- 승인 상태 전이, TTL, 충돌, rebase, supersede와 감사 이벤트
+- `RunIntent`, `EvidenceSnapshot`, `ExecutionCheckpoint`, stable `ResultEnvelope`
+- Evidence Fabric, Domain Studio, Replay Lab, Approval Inbox
+- schedule/event/signed-webhook trigger, delivery attempt와 재시도
+- versioned golden Evaluation Harness
+- 비동기 R2 export와 R2 삭제 tombstone 작업
+
+구현 상세와 불변 조건은 [UNIVERSAL_RUNTIME_ARCHITECTURE.md](./UNIVERSAL_RUNTIME_ARCHITECTURE.md)를 상위 확장 명세로 사용한다. 기존 문서에서 `ExecutionRun.trigger`가 수동·예약·재시도만 열거하거나 메모리 복원이 현재 schema만 사용한다고 설명한 부분은 이 확장 명세가 우선한다.

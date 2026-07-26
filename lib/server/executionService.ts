@@ -11,12 +11,19 @@ import { getD1, getDb } from "@/db";
 import {
   attentionItems,
   automations,
+  automationTriggers,
+  domainDefinitionVersions,
+  evidenceSnapshots,
   executionRuns,
   memorySnapshots,
   promptVersions,
+  replayScenarios,
   resultArtifacts,
+  runIntents,
 } from "@/db/schema";
+import { resolveDomainPack } from "@/lib/domainRegistry";
 import { compilePrompt } from "@/lib/promptCompiler";
+import { evaluateResult } from "@/lib/resultEvaluator";
 import {
   retryBackoffMs,
   scheduledIdempotencyKey,
@@ -24,7 +31,12 @@ import {
 import { calculateNextRunAt } from "@/lib/schedule";
 import type { RequestActor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
-import { collectExecutionInput } from "@/lib/server/inputAdapters";
+import { deliverRunResults, retryDueDeliveries } from "@/lib/server/deliveryService";
+import { collectExecutionContext } from "@/lib/server/inputAdapters";
+import {
+  mapDomainDefinitionVersion,
+  mapMemorySnapshot,
+} from "@/lib/server/memoryKernelRepository";
 import {
   executeModel,
   ModelGatewayError,
@@ -48,13 +60,23 @@ import type {
   ExecutionInput,
   RunTrigger,
 } from "@/types/automation";
+import type { EvidenceItem } from "@/types/domain";
 
 const LEASE_MS = 90_000;
 const MODEL_TIMEOUT_MS = 45_000;
 const MAX_ATTEMPTS = 3;
 const MAX_DAILY_RUNS = 50;
+
+function isConstraintError(error: unknown) {
+  const message = error && typeof error === "object" && "message" in error
+    ? String((error as { message: unknown }).message)
+    : String(error);
+  return /unique|constraint/i.test(message);
+}
 const MAX_CONCURRENT_RUNS = 1;
 const RAW_OUTPUT_R2_THRESHOLD = 64 * 1024;
+export const PROMPT_COMPILER_VERSION = "schedio-prompt-compiler-v2";
+export const RESULT_VALIDATOR_VERSION = "schedio-result-validator-v2";
 
 async function sha256(value: string) {
   const digest = await crypto.subtle.digest(
@@ -76,7 +98,7 @@ function systemActor(row: typeof automations.$inferSelect): RequestActor {
 
 async function currentPinnedContext(automationRow: typeof automations.$inferSelect) {
   const db = getDb();
-  const [promptRows, snapshotRows, previousResultRows] = await Promise.all([
+  const [promptRows, snapshotRows, domainRows, previousResultRows] = await Promise.all([
     db.select().from(promptVersions).where(and(
       eq(promptVersions.automationId, automationRow.id),
       eq(promptVersions.version, automationRow.promptVersion),
@@ -84,6 +106,10 @@ async function currentPinnedContext(automationRow: typeof automations.$inferSele
     db.select().from(memorySnapshots).where(and(
       eq(memorySnapshots.automationId, automationRow.id),
       eq(memorySnapshots.version, automationRow.memoryVersion),
+    )).limit(1),
+    db.select().from(domainDefinitionVersions).where(and(
+      eq(domainDefinitionVersions.automationId, automationRow.id),
+      eq(domainDefinitionVersions.version, automationRow.domainDefinitionVersion),
     )).limit(1),
     db.select({ result: resultArtifacts.structuredResultJson })
       .from(resultArtifacts)
@@ -97,7 +123,8 @@ async function currentPinnedContext(automationRow: typeof automations.$inferSele
   ]);
   const prompt = promptRows[0];
   const snapshot = snapshotRows[0];
-  if (!prompt || !snapshot) {
+  const domainDefinition = domainRows[0];
+  if (!prompt || !snapshot || !domainDefinition) {
     throw new AppError(
       "PINNED_CONTEXT_MISSING",
       "실행할 프롬프트 또는 메모리 버전이 없습니다.",
@@ -107,6 +134,7 @@ async function currentPinnedContext(automationRow: typeof automations.$inferSele
   return {
     prompt,
     snapshot,
+    domainDefinition,
     previousRunSummary: previousResultRows[0]?.result.executiveSummary,
   };
 }
@@ -161,34 +189,74 @@ async function insertQueuedRun(input: {
   parentRunId?: string;
   variables?: Record<string, string>;
   idempotencyKey?: string;
+  runIntentId?: string;
   pinned?: {
     prompt: typeof promptVersions.$inferSelect;
     snapshot: typeof memorySnapshots.$inferSelect;
+    domainDefinition: typeof domainDefinitionVersions.$inferSelect;
     executionInput: ExecutionInput;
+    evidenceItems: EvidenceItem[];
+    evidenceCoverage?: { required: number; satisfied: number; missingRequirementIds: string[] };
     compiledPrompt: string;
     inputHash: string;
     attempt: number;
     availableAt: string;
+    refreshEvidence?: boolean;
   };
 }) {
   const automation = mapAutomation(input.automationRow);
   const context = input.pinned
     ? undefined
     : await currentPinnedContext(input.automationRow);
-  const executionInput = input.pinned?.executionInput
-    ?? await collectExecutionInput({
+  const prompt = input.pinned?.prompt ?? context?.prompt;
+  const snapshot = input.pinned?.snapshot ?? context?.snapshot;
+  const domainDefinitionRow = input.pinned?.domainDefinition ?? context?.domainDefinition;
+  if (!prompt || !snapshot || !domainDefinitionRow) {
+    throw new AppError("PINNED_CONTEXT_MISSING", "실행 컨텍스트가 없습니다.", 409);
+  }
+  const domainDefinition = mapDomainDefinitionVersion(domainDefinitionRow);
+  const pack = resolveDomainPack(domainDefinition.packId);
+  if (
+    domainDefinition.packRef.implementationDigest !== "sha256:legacy"
+    && (
+      domainDefinition.packRef.version !== pack.manifest.version
+      || domainDefinition.packRef.contractVersion !== pack.manifest.contractVersion
+      || domainDefinition.packRef.implementationDigest !== pack.manifest.implementationDigest
+    )
+  ) {
+    throw new AppError("PINNED_DOMAIN_PACK_MISMATCH", "고정된 Domain pack 버전 또는 다이제스트가 현재 런타임과 일치하지 않습니다.", 409);
+  }
+  const packRef = {
+    id: pack.manifest.id,
+    version: pack.manifest.version,
+    contractVersion: pack.manifest.contractVersion,
+    implementationDigest: pack.manifest.implementationDigest,
+  } as const;
+  const collected = input.pinned && !input.pinned.refreshEvidence
+    ? {
+        executionInput: input.pinned.executionInput,
+        evidenceItems: input.pinned.evidenceItems,
+        evidenceCoverage: input.pinned.evidenceCoverage ?? {
+          required: 0,
+          satisfied: 0,
+          missingRequirementIds: [],
+        },
+      }
+    : await collectExecutionContext({
       automation,
       trigger: input.trigger,
       scheduledFor: input.scheduledFor,
-      variables: input.variables,
-      previousRunSummary: context?.previousRunSummary,
+      variables: input.pinned?.executionInput.variables ?? input.variables,
+      previousRunSummary: input.pinned?.executionInput.previousRunSummary ?? context?.previousRunSummary,
+      evidenceRequirements: domainDefinition.evidenceRequirements,
     });
-  const prompt = input.pinned?.prompt ?? context?.prompt;
-  const snapshot = input.pinned?.snapshot ?? context?.snapshot;
-  if (!prompt || !snapshot) {
-    throw new AppError("PINNED_CONTEXT_MISSING", "실행 컨텍스트가 없습니다.", 409);
-  }
-  const compiledPrompt = input.pinned?.compiledPrompt ?? compilePrompt({
+  const executionInput = collected.executionInput;
+  const evidenceItems = collected.evidenceItems;
+  const evidenceCoverage = collected.evidenceCoverage;
+  const memorySnapshot = mapMemorySnapshot(snapshot);
+  const compiledPrompt = input.pinned && !input.pinned.refreshEvidence
+    ? input.pinned.compiledPrompt
+    : compilePrompt({
     automation,
     promptVersion: {
       id: prompt.id,
@@ -202,12 +270,17 @@ async function insertQueuedRun(input: {
       createdById: prompt.createdById,
       createdAt: prompt.createdAt,
     },
-    memoryItems: snapshot.itemsJson,
+    memoryRecords: memorySnapshot.records,
+    domainDefinition,
+    evidenceItems,
     executionInput,
-  });
-  const inputHash = input.pinned?.inputHash
-    ?? await sha256(JSON.stringify(executionInput));
+    });
+  const inputHash = input.pinned && !input.pinned.refreshEvidence
+    ? input.pinned.inputHash
+    : await sha256(JSON.stringify(executionInput));
   const runId = createId("run");
+  const evidenceSnapshotId = createId("evidence-snapshot");
+  const checkpointId = createId("checkpoint");
   const now = new Date().toISOString();
   const idempotencyKey = input.idempotencyKey
     ?? `${automation.id}:${input.trigger}:${runId}`;
@@ -215,28 +288,107 @@ async function insertQueuedRun(input: {
   const attempt = input.pinned?.attempt ?? 1;
 
   try {
-    await getDb().insert(executionRuns).values({
-      id: runId,
-      automationId: automation.id,
-      trigger: input.trigger,
-      status: "queued",
-      promptVersion: prompt.version,
-      promptVersionId: prompt.id,
-      memoryVersion: snapshot.version,
-      memorySnapshotId: snapshot.id,
-      parentRunId: input.parentRunId ?? null,
-      idempotencyKey,
-      inputJson: executionInput,
-      inputHash,
-      compiledPrompt,
-      scheduledFor: input.scheduledFor ?? null,
-      availableAt,
-      attempt,
-      maxAttempts: MAX_ATTEMPTS,
-      createdAt: now,
-    });
+    const d1 = getD1();
+    await d1.batch([
+      d1.prepare(
+        `INSERT INTO execution_runs (
+          id, automation_id, trigger, status, prompt_version, prompt_version_id,
+          memory_version, memory_snapshot_id, memory_schema_version,
+          domain_definition_version, evidence_snapshot_id, checkpoint_id,
+          run_intent_id, pack_id, pack_version, pack_contract_version,
+          pack_implementation_digest, parent_run_id, idempotency_key, input_json,
+          input_hash, compiled_prompt, scheduled_for, available_at, attempt,
+          max_attempts, created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).bind(
+        runId,
+        automation.id,
+        input.trigger,
+        "queued",
+        prompt.version,
+        prompt.id,
+        snapshot.version,
+        snapshot.id,
+        snapshot.schemaVersion,
+        snapshot.domainDefinitionVersion,
+        evidenceSnapshotId,
+        checkpointId,
+        input.runIntentId ?? null,
+        packRef.id,
+        packRef.version,
+        packRef.contractVersion,
+        packRef.implementationDigest,
+        input.parentRunId ?? null,
+        idempotencyKey,
+        JSON.stringify(executionInput),
+        inputHash,
+        compiledPrompt,
+        input.scheduledFor ?? null,
+        availableAt,
+        attempt,
+        MAX_ATTEMPTS,
+        now,
+      ),
+      d1.prepare(
+        `INSERT INTO evidence_snapshots (
+          id, automation_id, run_id, domain_definition_version, items_json,
+          pack_ref_json, coverage_json, captured_at, created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?)`,
+      ).bind(
+        evidenceSnapshotId,
+        automation.id,
+        runId,
+        domainDefinition.version,
+        JSON.stringify(evidenceItems),
+        JSON.stringify(packRef),
+        JSON.stringify(evidenceCoverage),
+        executionInput.capturedAt,
+        now,
+      ),
+      d1.prepare(
+        `INSERT INTO execution_checkpoints (
+          id, run_id, automation_id, prompt_version_id, prompt_compiler_version,
+          memory_snapshot_id, memory_schema_version, domain_definition_version,
+          pack_ref_json, evidence_snapshot_id, result_validator_version, model,
+          created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).bind(
+        checkpointId,
+        runId,
+        automation.id,
+        prompt.id,
+        PROMPT_COMPILER_VERSION,
+        snapshot.id,
+        snapshot.schemaVersion,
+        domainDefinition.version,
+        JSON.stringify(packRef),
+        evidenceSnapshotId,
+        RESULT_VALIDATOR_VERSION,
+        automation.model,
+        now,
+      ),
+      d1.prepare(
+        `INSERT INTO operation_events (
+          id, workspace_id, owner_id, automation_id, run_id, event_type,
+          outcome, duration_ms, metadata_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, 'run_queued', 'success', NULL, ?, ?)`,
+      ).bind(
+        createId("operation"),
+        input.actor.workspaceId,
+        input.actor.ownerId,
+        automation.id,
+        runId,
+        JSON.stringify({
+          trigger: input.trigger,
+          promptVersion: prompt.version,
+          memoryVersion: snapshot.version,
+          attempt,
+        }),
+        now,
+      ),
+    ]);
   } catch (error) {
-    if (error instanceof Error && /unique|constraint/i.test(error.message)) {
+    if (isConstraintError(error)) {
       const rows = await getDb().select().from(executionRuns)
         .where(eq(executionRuns.idempotencyKey, idempotencyKey))
         .limit(1);
@@ -245,18 +397,6 @@ async function insertQueuedRun(input: {
     }
     throw error;
   }
-  await recordOperation(input.actor, {
-    automationId: automation.id,
-    runId,
-    eventType: "run_queued",
-    outcome: "success",
-    metadata: {
-      trigger: input.trigger,
-      promptVersion: prompt.version,
-      memoryVersion: snapshot.version,
-      attempt,
-    },
-  });
   const rows = await getDb().select().from(executionRuns)
     .where(eq(executionRuns.id, runId))
     .limit(1);
@@ -270,6 +410,7 @@ export async function enqueueExecution(
     trigger: "manual" | "retry";
     parentRunId?: string;
     variables?: Record<string, string>;
+    idempotencyKey?: string;
   },
 ) {
   const automationRow = await assertOwnedAutomation(actor, automationId);
@@ -283,6 +424,7 @@ export async function enqueueExecution(
     trigger: input.trigger,
     parentRunId: input.parentRunId,
     variables: input.variables,
+    idempotencyKey: input.idempotencyKey,
   });
 }
 
@@ -388,13 +530,21 @@ async function scheduleAutomaticRetry(
   failedRun: typeof executionRuns.$inferSelect,
 ) {
   if (!failedRun.retryable || failedRun.attempt >= failedRun.maxAttempts) return;
-  const [promptRows, snapshotRows] = await Promise.all([
+  const [promptRows, snapshotRows, domainRows, evidenceRows] = await Promise.all([
     getDb().select().from(promptVersions)
       .where(eq(promptVersions.id, failedRun.promptVersionId)).limit(1),
     getDb().select().from(memorySnapshots)
       .where(eq(memorySnapshots.id, failedRun.memorySnapshotId)).limit(1),
+    getDb().select().from(domainDefinitionVersions).where(and(
+      eq(domainDefinitionVersions.automationId, failedRun.automationId),
+      eq(domainDefinitionVersions.version, failedRun.domainDefinitionVersion),
+    )).limit(1),
+    failedRun.evidenceSnapshotId
+      ? getDb().select().from(evidenceSnapshots)
+          .where(eq(evidenceSnapshots.id, failedRun.evidenceSnapshotId)).limit(1)
+      : Promise.resolve([]),
   ]);
-  if (!promptRows[0] || !snapshotRows[0]) return;
+  if (!promptRows[0] || !snapshotRows[0] || !domainRows[0]) return;
   const availableAt = new Date(
     Date.now() + retryBackoffMs(failedRun.attempt),
   ).toISOString();
@@ -407,7 +557,9 @@ async function scheduleAutomaticRetry(
     pinned: {
       prompt: promptRows[0],
       snapshot: snapshotRows[0],
+      domainDefinition: domainRows[0],
       executionInput: failedRun.inputJson,
+      evidenceItems: evidenceRows[0]?.itemsJson ?? [],
       compiledPrompt: failedRun.compiledPrompt,
       inputHash: failedRun.inputHash,
       attempt: failedRun.attempt + 1,
@@ -449,20 +601,37 @@ export async function processExecutionRun(runId: string) {
   const joined = rows[0];
   if (!joined) throw new AppError("RUN_NOT_FOUND", "실행을 찾을 수 없습니다.", 404);
   const actor = systemActor(joined.automation);
-  const snapshotRows = await getDb().select().from(memorySnapshots)
-    .where(eq(memorySnapshots.id, joined.run.memorySnapshotId)).limit(1);
+  const [snapshotRows, domainRows, evidenceRows] = await Promise.all([
+    getDb().select().from(memorySnapshots)
+      .where(eq(memorySnapshots.id, joined.run.memorySnapshotId)).limit(1),
+    getDb().select().from(domainDefinitionVersions).where(and(
+      eq(domainDefinitionVersions.automationId, joined.run.automationId),
+      eq(domainDefinitionVersions.version, joined.run.domainDefinitionVersion),
+    )).limit(1),
+    getDb().select().from(evidenceSnapshots)
+      .where(eq(evidenceSnapshots.runId, runId)).limit(1),
+  ]);
   const snapshot = snapshotRows[0];
-  if (!snapshot) {
+  const domainDefinitionRow = domainRows[0];
+  if (!snapshot || !domainDefinitionRow) {
     throw new AppError("MEMORY_SNAPSHOT_MISSING", "실행 메모리가 없습니다.", 500);
   }
+  const memorySnapshot = mapMemorySnapshot(snapshot);
+  const domainDefinition = mapDomainDefinitionVersion(domainDefinitionRow);
   const started = Date.now();
   try {
     const modelResult = await executeModel({
       compiledPrompt: joined.run.compiledPrompt,
-      memoryItems: snapshot.itemsJson,
+      memoryRecords: memorySnapshot.records,
       memoryVersion: snapshot.version,
+      reportSchema: domainDefinition.reportSchema,
       configuredModel: joined.automation.model,
       timeoutMs: MODEL_TIMEOUT_MS,
+    });
+    const validationSummary = evaluateResult({
+      result: modelResult.structuredResult,
+      evidenceItems: evidenceRows[0]?.itemsJson ?? [],
+      schemaValid: !modelResult.needsReview,
     });
     const latestRows = await getDb().select({
       cancelRequestedAt: executionRuns.cancelRequestedAt,
@@ -489,8 +658,9 @@ export async function processExecutionRun(runId: string) {
       d1.prepare(
         `INSERT INTO result_artifacts (
           id, run_id, raw_output, raw_output_ref, raw_output_bytes,
-          structured_result_json, normalization_status, renderer_version, created_at
-        ) VALUES (?,?,?,?,?,?,?,?,?)`,
+          structured_result_json, normalization_status, renderer_version,
+          validation_summary_json, created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?)`,
       ).bind(
         createId("artifact"),
         runId,
@@ -500,6 +670,7 @@ export async function processExecutionRun(runId: string) {
         JSON.stringify(modelResult.structuredResult),
         modelResult.normalizationStatus,
         "result-blocks-v1",
+        JSON.stringify(validationSummary),
         completedAt,
       ),
       d1.prepare(
@@ -554,6 +725,7 @@ export async function processExecutionRun(runId: string) {
       status,
       title: joined.automation.name,
     });
+    await deliverRunResults(joined.automation.id, runId);
   } catch (error) {
     const gatewayError = error instanceof ModelGatewayError
       ? error
@@ -620,13 +792,100 @@ export async function runNow(
   actor: RequestActor,
   automationId: string,
   variables?: Record<string, string>,
+  requestedIdempotencyKey?: string,
 ) {
-  const queued = await enqueueExecution(actor, automationId, {
+  const automationRow = await assertOwnedAutomation(actor, automationId);
+  const intentKey = requestedIdempotencyKey?.trim()
+    ? `manual:${automationId}:${requestedIdempotencyKey.trim().slice(0, 128)}`
+    : `manual:${automationId}:${crypto.randomUUID()}`;
+  const intentId = createId("run-intent");
+  try {
+    await getDb().insert(runIntents).values({
+      id: intentId,
+      automationId,
+      triggerType: "manual",
+      idempotencyKey: intentKey,
+      status: "pending",
+      missedRunPolicy: "run_once",
+      payloadJson: variables ?? {},
+      createdAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    if (!isConstraintError(error)) throw error;
+    const existing = await getDb().select().from(runIntents).where(eq(runIntents.idempotencyKey, intentKey)).limit(1);
+    if (existing[0]?.runId) return getRun(actor, existing[0].runId);
+    throw new AppError("RUN_INTENT_IN_PROGRESS", "같은 실행 요청이 이미 처리 중입니다.", 409, true);
+  }
+  const queued = await insertQueuedRun({
+    actor,
+    automationRow,
     trigger: "manual",
     variables,
+    idempotencyKey: intentKey,
+    runIntentId: intentId,
   });
+  await getDb().update(runIntents).set({
+    status: "materialized",
+    runId: queued.id,
+    materializedAt: new Date().toISOString(),
+  }).where(eq(runIntents.id, intentId));
   await processExecutionRun(queued.id);
   return getRun(actor, queued.id);
+}
+
+export async function runTriggered(input: {
+  actor: RequestActor;
+  automationId: string;
+  trigger: "event" | "webhook";
+  triggerDefinitionId: string;
+  variables?: Record<string, string>;
+  idempotencyKey: string;
+  missedRunPolicy: "skip" | "run_once" | "catch_up";
+}) {
+  const automationRow = await assertOwnedAutomation(input.actor, input.automationId);
+  const key = `${input.trigger}:${input.triggerDefinitionId}:${input.idempotencyKey.slice(0, 128)}`;
+  const existingIntent = await getDb().select().from(runIntents)
+    .where(eq(runIntents.idempotencyKey, key)).limit(1);
+  if (existingIntent[0]?.runId) return getRun(input.actor, existingIntent[0].runId);
+  if (existingIntent[0]) {
+    const materialized = await getDb().select({ id: executionRuns.id }).from(executionRuns)
+      .where(eq(executionRuns.idempotencyKey, key)).limit(1);
+    if (materialized[0]?.id) return getRun(input.actor, materialized[0].id);
+    throw new AppError("RUN_INTENT_IN_PROGRESS", "같은 trigger 요청이 이미 처리 중입니다.", 409, true);
+  }
+  const intentId = createId("run-intent");
+  try {
+    await getDb().insert(runIntents).values({
+      id: intentId,
+      automationId: input.automationId,
+      triggerDefinitionId: input.triggerDefinitionId,
+      triggerType: input.trigger,
+      idempotencyKey: key,
+      status: "pending",
+      missedRunPolicy: input.missedRunPolicy,
+      payloadJson: input.variables ?? {},
+      createdAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    if (!isConstraintError(error)) throw error;
+    const existing = await getDb().select().from(runIntents).where(eq(runIntents.idempotencyKey, key)).limit(1);
+    if (existing[0]?.runId) return getRun(input.actor, existing[0].runId);
+    const materialized = await getDb().select({ id: executionRuns.id }).from(executionRuns)
+      .where(eq(executionRuns.idempotencyKey, key)).limit(1);
+    if (materialized[0]?.id) return getRun(input.actor, materialized[0].id);
+    throw new AppError("RUN_INTENT_IN_PROGRESS", "같은 trigger 요청이 이미 처리 중입니다.", 409, true);
+  }
+  const queued = await insertQueuedRun({
+    actor: input.actor,
+    automationRow,
+    trigger: input.trigger,
+    variables: input.variables,
+    idempotencyKey: key,
+    runIntentId: intentId,
+  });
+  await getDb().update(runIntents).set({ status: "materialized", runId: queued.id, materializedAt: new Date().toISOString() })
+    .where(eq(runIntents.id, intentId));
+  return getRun(input.actor, queued.id);
 }
 
 export async function retryRun(actor: RequestActor, runId: string) {
@@ -649,6 +908,105 @@ export async function retryRun(actor: RequestActor, runId: string) {
      WHERE run_id = ? AND status IN ('open','processing')`,
   ).bind(new Date().toISOString(), target.run.id).run();
   return getRun(actor, queued.id);
+}
+
+export async function replayRun(
+  actor: RequestActor,
+  sourceRunId: string,
+  input: {
+    mode: "same_evidence" | "refresh_evidence";
+    name?: string;
+    variableOverrides?: Record<string, string>;
+  },
+) {
+  if (!(input.mode === "same_evidence" || input.mode === "refresh_evidence")) {
+    throw new AppError("VALIDATION_ERROR", "Replay mode가 올바르지 않습니다.", 400);
+  }
+  const target = await readRunWithOwnership(actor, sourceRunId);
+  const [promptRows, snapshotRows, domainRows, evidenceRows] = await Promise.all([
+    getDb().select().from(promptVersions).where(eq(promptVersions.id, target.run.promptVersionId)).limit(1),
+    getDb().select().from(memorySnapshots).where(eq(memorySnapshots.id, target.run.memorySnapshotId)).limit(1),
+    getDb().select().from(domainDefinitionVersions).where(and(
+      eq(domainDefinitionVersions.automationId, target.run.automationId),
+      eq(domainDefinitionVersions.version, target.run.domainDefinitionVersion),
+    )).limit(1),
+    getDb().select().from(evidenceSnapshots).where(eq(evidenceSnapshots.runId, sourceRunId)).limit(1),
+  ]);
+  if (!promptRows[0] || !snapshotRows[0] || !domainRows[0] || !evidenceRows[0]) {
+    throw new AppError("REPLAY_CHECKPOINT_INCOMPLETE", "Replay에 필요한 고정 체크포인트가 없습니다.", 409);
+  }
+  const now = new Date().toISOString();
+  const scenarioId = createId("scenario");
+  const variables = {
+    ...target.run.inputJson.variables,
+    ...(input.variableOverrides ?? {}),
+  };
+  await getDb().insert(replayScenarios).values({
+    id: scenarioId,
+    automationId: target.run.automationId,
+    sourceRunId,
+    mode: input.mode,
+    name: input.name?.trim().slice(0, 120) || `Replay ${now}`,
+    variableOverridesJson: input.variableOverrides ?? {},
+    status: "queued",
+    createdById: actor.ownerId,
+    createdAt: now,
+  });
+  try {
+    const replayInput: ExecutionInput = {
+      ...target.run.inputJson,
+      source: "replay",
+      capturedAt: now,
+      variables,
+    };
+    const compiledPrompt = input.variableOverrides && Object.keys(input.variableOverrides).length
+      ? `${target.run.compiledPrompt}\n\n[Replay scenario overrides]\n${JSON.stringify(input.variableOverrides)}`
+      : target.run.compiledPrompt;
+    const queued = await insertQueuedRun({
+      actor,
+      automationRow: target.automation,
+      trigger: "replay",
+      parentRunId: sourceRunId,
+      idempotencyKey: `replay:${scenarioId}`,
+      pinned: {
+        prompt: promptRows[0],
+        snapshot: snapshotRows[0],
+        domainDefinition: domainRows[0],
+        executionInput: replayInput,
+        evidenceItems: evidenceRows[0].itemsJson,
+        evidenceCoverage: evidenceRows[0].coverageJson ?? undefined,
+        compiledPrompt,
+        inputHash: await sha256(JSON.stringify(replayInput)),
+        attempt: 1,
+        availableAt: now,
+        refreshEvidence: input.mode === "refresh_evidence",
+      },
+    });
+    await processExecutionRun(queued.id);
+    const [source, result] = await Promise.all([getRun(actor, sourceRunId), getRun(actor, queued.id)]);
+    const comparison = {
+      sourceRunId,
+      resultRunId: queued.id,
+      sourceStatus: source.status,
+      resultStatus: result.status,
+      headlineChanged: source.artifact?.structuredResult.headline !== result.artifact?.structuredResult.headline,
+      sourceCitationCoverage: source.artifact?.validationSummary?.citationCoverage ?? null,
+      resultCitationCoverage: result.artifact?.validationSummary?.citationCoverage ?? null,
+      sourceProposalCount: source.artifact?.structuredResult.nextRunSuggestions.length ?? 0,
+      resultProposalCount: result.artifact?.structuredResult.nextRunSuggestions.length ?? 0,
+    };
+    await getDb().update(replayScenarios).set({
+      resultRunId: queued.id,
+      status: result.status === "failed" ? "failed" : "completed",
+      comparisonJson: comparison,
+      completedAt: new Date().toISOString(),
+    }).where(eq(replayScenarios.id, scenarioId));
+    return { scenarioId, run: result, comparison };
+  } catch (error) {
+    await getDb().update(replayScenarios).set({ status: "failed", completedAt: new Date().toISOString() })
+      .where(eq(replayScenarios.id, scenarioId));
+    throw error;
+  }
 }
 
 export async function cancelRun(actor: RequestActor, runId: string) {
@@ -709,6 +1067,7 @@ export async function getRunArtifact(actor: RequestActor, runId: string) {
     rawOutput,
     rawOutputBytes: artifact.rawOutputBytes,
     rendererVersion: artifact.rendererVersion,
+    validationSummary: artifact.validationSummaryJson ?? undefined,
     createdAt: artifact.createdAt,
   };
 }
@@ -718,14 +1077,77 @@ export async function dispatchDueAutomations(nowIso = new Date().toISOString()) 
     eq(automations.status, "active"),
     lte(automations.nextRunAt, nowIso),
   )).orderBy(asc(automations.nextRunAt)).limit(50);
-  const results: Array<{ automationId: string; runId?: string; duplicate: boolean }> = [];
+  const results: Array<{ automationId: string; runId?: string; duplicate: boolean; errorCode?: string }> = [];
   for (const automationRow of due) {
     const actor = systemActor(automationRow);
     const scheduledFor = automationRow.nextRunAt;
     const key = scheduledIdempotencyKey(automationRow.id, scheduledFor);
+    const scheduleTriggerRows = await getDb().select({
+      missedRunPolicy: automationTriggers.missedRunPolicy,
+    }).from(automationTriggers).where(and(
+      eq(automationTriggers.automationId, automationRow.id),
+      eq(automationTriggers.triggerType, "schedule"),
+      eq(automationTriggers.enabled, true),
+    )).limit(1);
+    const missedRunPolicy = scheduleTriggerRows[0]?.missedRunPolicy ?? "run_once";
     let runId: string | undefined;
     let duplicate = false;
+    let intentId: string | undefined;
     try {
+      intentId = createId("run-intent");
+      const isMissed = Date.parse(nowIso) - Date.parse(scheduledFor) > 60_000;
+      if (missedRunPolicy === "skip" && isMissed) {
+        try {
+          await getDb().insert(runIntents).values({
+            id: intentId,
+            automationId: automationRow.id,
+            triggerType: "schedule",
+            scheduledFor,
+            idempotencyKey: key,
+            status: "superseded",
+            missedRunPolicy,
+            payloadJson: {},
+            errorCode: "MISSED_RUN_SKIPPED",
+            createdAt: nowIso,
+          });
+        } catch (error) {
+          if (!isConstraintError(error)) throw error;
+          duplicate = true;
+        }
+        const nextRunAt = calculateNextRunAt(nowIso, {
+          scheduleKind: automationRow.scheduleKind,
+          weekdays: automationRow.weekdaysJson,
+          time: automationRow.time,
+          timezone: automationRow.timezone,
+          holidayPolicy: automationRow.holidayPolicy,
+          holidays: automationRow.holidaysJson,
+        });
+        await getDb().update(automations).set({ nextRunAt, updatedAt: nowIso }).where(and(
+          eq(automations.id, automationRow.id),
+          eq(automations.nextRunAt, scheduledFor),
+        ));
+        results.push({ automationId: automationRow.id, duplicate, errorCode: "MISSED_RUN_SKIPPED" });
+        continue;
+      }
+      try {
+        await getDb().insert(runIntents).values({
+          id: intentId,
+          automationId: automationRow.id,
+          triggerType: "schedule",
+          scheduledFor,
+          idempotencyKey: key,
+          status: "pending",
+          missedRunPolicy,
+          payloadJson: {},
+          createdAt: nowIso,
+        });
+      } catch (error) {
+        if (!isConstraintError(error)) throw error;
+        const existing = await getDb().select().from(runIntents)
+          .where(eq(runIntents.idempotencyKey, key)).limit(1);
+        intentId = existing[0]?.id;
+        duplicate = true;
+      }
       await enforceRunLimits(automationRow.id, true);
       const queued = await insertQueuedRun({
         actor,
@@ -733,22 +1155,21 @@ export async function dispatchDueAutomations(nowIso = new Date().toISOString()) 
         trigger: "scheduled",
         scheduledFor,
         idempotencyKey: key,
+        runIntentId: intentId,
       });
       runId = queued.id;
       duplicate = queued.idempotencyKey === key && queued.createdAt !== undefined
         && queued.scheduledFor === scheduledFor
         && queued.status !== "queued";
-    } catch (error) {
-      if (
-        error instanceof AppError
-        && ["IDEMPOTENCY_CONFLICT", "DAILY_RUN_LIMIT"].includes(error.code)
-      ) {
-        duplicate = true;
-      } else {
-        throw error;
+      if (intentId) {
+        await getDb().update(runIntents).set({
+          status: "materialized",
+          runId,
+          materializedAt: nowIso,
+        }).where(eq(runIntents.id, intentId));
       }
-    } finally {
-      const nextRunAt = calculateNextRunAt(scheduledFor, {
+      const nextRunBase = missedRunPolicy === "catch_up" ? scheduledFor : nowIso;
+      const nextRunAt = calculateNextRunAt(nextRunBase, {
         scheduleKind: automationRow.scheduleKind,
         weekdays: automationRow.weekdaysJson,
         time: automationRow.time,
@@ -759,7 +1180,25 @@ export async function dispatchDueAutomations(nowIso = new Date().toISOString()) 
       await getDb().update(automations).set({
         nextRunAt,
         updatedAt: nowIso,
-      }).where(eq(automations.id, automationRow.id));
+      }).where(and(
+        eq(automations.id, automationRow.id),
+        eq(automations.nextRunAt, scheduledFor),
+      ));
+    } catch (error) {
+      if (
+        error instanceof AppError
+        && ["IDEMPOTENCY_CONFLICT", "DAILY_RUN_LIMIT"].includes(error.code)
+      ) {
+        duplicate = true;
+      } else {
+        const errorCode = error instanceof AppError ? error.code : "RUN_INTENT_FAILED";
+        if (intentId) {
+          await getDb().update(runIntents).set({ status: "failed", errorCode })
+            .where(eq(runIntents.id, intentId));
+        }
+        results.push({ automationId: automationRow.id, duplicate, errorCode });
+        continue;
+      }
     }
     results.push({ automationId: automationRow.id, runId, duplicate });
   }
@@ -823,7 +1262,8 @@ export async function reconcileExpiredRuns(nowIso = new Date().toISOString()) {
       await scheduleAutomaticRetry(actor, automation, updatedRows[0]);
     }
   }
-  return { reconciled: expired.length };
+  const retriedDeliveries = await retryDueDeliveries(nowIso);
+  return { reconciled: expired.length, retriedDeliveries };
 }
 
 export async function schedulerTick(nowIso = new Date().toISOString()) {
@@ -833,6 +1273,7 @@ export async function schedulerTick(nowIso = new Date().toISOString()) {
   return {
     dispatched: dispatched.length,
     reconciled: reconciled.reconciled,
+    retriedDeliveries: reconciled.retriedDeliveries,
     consumed: consumed.length,
   };
 }

@@ -6,9 +6,22 @@ import type {
   DashboardPayload,
   ExecutionRun,
   MemoryStatus,
+  MemoryMutationProposal,
+  PreviewDomainChangeInput,
+  PreviewMemoryMutationInput,
   RunArtifactPayload,
   UpdateAutomationInput,
 } from "@/types/automation";
+import type {
+  ApprovalInboxItem,
+  DataLifecycleJob,
+  DeliveryAttempt,
+  DeliveryTarget,
+  EvaluationFixture,
+  EvaluationRun,
+  EvaluationSuite,
+  TriggerDefinition,
+} from "@/types/platform";
 
 export class ClientApiError extends Error {
   constructor(
@@ -49,6 +62,64 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const schedioApi = {
+  approvals() {
+    return api<{ items: ApprovalInboxItem[] }>("/api/approvals");
+  },
+
+  triggers(id: string) {
+    return api<{ items: TriggerDefinition[] }>(`/api/automations/${id}/triggers`);
+  },
+
+  createTrigger(id: string, input: {
+    triggerType: "event" | "webhook";
+    name: string;
+    missedRunPolicy: "skip" | "run_once" | "catch_up";
+    eventName?: string;
+    webhookSecret?: string;
+  }) {
+    return api<TriggerDefinition>(`/api/automations/${id}/triggers`, { method: "POST", body: JSON.stringify(input) });
+  },
+
+  updateTrigger(id: string, input: {
+    triggerId: string;
+    missedRunPolicy?: "skip" | "run_once" | "catch_up";
+    enabled?: boolean;
+  }) {
+    return api<TriggerDefinition>(`/api/automations/${id}/triggers`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+
+  deliveries(id: string) {
+    return api<{ targets: DeliveryTarget[]; attempts: DeliveryAttempt[] }>(`/api/automations/${id}/deliveries`);
+  },
+
+  createDelivery(id: string, input: {
+    channel: DeliveryTarget["channel"];
+    name: string;
+    url?: string;
+    destination?: string;
+  }) {
+    return api<DeliveryTarget>(`/api/automations/${id}/deliveries`, { method: "POST", body: JSON.stringify(input) });
+  },
+
+  replay(runId: string, input: {
+    mode: "same_evidence" | "refresh_evidence";
+    name?: string;
+    variableOverrides?: Record<string, string>;
+  }) {
+    return api<{ scenarioId: string; run: ExecutionRun; comparison: Record<string, unknown> }>(`/api/runs/${runId}/replay`, { method: "POST", body: JSON.stringify(input) });
+  },
+
+  evaluations(id: string) {
+    return api<{ suites: EvaluationSuite[]; runs: EvaluationRun[] }>(`/api/automations/${id}/evaluations`);
+  },
+
+  createEvaluationSuite(id: string, input: { name: string; fixtures: EvaluationFixture[] }) {
+    return api<EvaluationSuite>(`/api/automations/${id}/evaluations`, { method: "POST", body: JSON.stringify(input) });
+  },
+
+  runEvaluationSuite(id: string) {
+    return api<{ id: string; status: string; regressionCount: number; results: unknown[] }>(`/api/evaluation-suites/${id}/run`, { method: "POST" });
+  },
   dashboard(selectedId?: string) {
     const query = selectedId
       ? `?selected=${encodeURIComponent(selectedId)}`
@@ -106,6 +177,21 @@ export const schedioApi = {
     return `/api/automations/${encodeURIComponent(id)}/export`;
   },
 
+  createExportJob(id: string, idempotencyKey: string) {
+    return api<DataLifecycleJob>(`/api/automations/${encodeURIComponent(id)}/export`, {
+      method: "POST",
+      headers: { "idempotency-key": idempotencyKey },
+    });
+  },
+
+  exportJob(id: string) {
+    return api<DataLifecycleJob>(`/api/exports/${encodeURIComponent(id)}`);
+  },
+
+  exportDownloadUrl(id: string) {
+    return `/api/exports/${encodeURIComponent(id)}/download`;
+  },
+
   createPromptVersion(id: string, input: {
     instruction: string;
     outputInstruction: string;
@@ -155,6 +241,62 @@ export const schedioApi = {
   }) {
     return api<AutomationWorkspacePayload>(
       `/api/automations/${id}/memory/restore`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  previewMemoryMutation(id: string, input: PreviewMemoryMutationInput) {
+    return api<MemoryMutationProposal>(
+      `/api/automations/${id}/memory-mutations/preview`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  async approveMemoryMutation(id: string, proposalId: string) {
+    const proposal = await api<MemoryMutationProposal>(
+      `/api/automations/${id}/memory-mutations/${proposalId}/approve`,
+      { method: "POST" },
+    );
+    const workspace = await api<AutomationWorkspacePayload>(`/api/automations/${id}`);
+    return { proposal, workspace };
+  },
+
+  rejectMemoryMutation(id: string, proposalId: string) {
+    return api<MemoryMutationProposal>(
+      `/api/automations/${id}/memory-mutations/${proposalId}/reject`,
+      { method: "POST" },
+    );
+  },
+
+  rebaseMemoryMutation(id: string, proposalId: string) {
+    return api<MemoryMutationProposal>(
+      `/api/automations/${id}/memory-mutations/${proposalId}/rebase`,
+      { method: "POST" },
+    );
+  },
+
+  supersedeMemoryMutation(id: string, proposalId: string) {
+    return api<MemoryMutationProposal>(
+      `/api/automations/${id}/memory-mutations/${proposalId}/supersede`,
+      { method: "POST" },
+    );
+  },
+
+  previewMemoryRestore(id: string, input: {
+    version: number;
+    expectedRevision: number;
+    expectedMemoryVersion: number;
+    expectedSchemaVersion: number;
+  }) {
+    return api<MemoryMutationProposal>(
+      `/api/automations/${id}/memory/restore/preview`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  previewDomainChange(id: string, input: PreviewDomainChangeInput) {
+    return api<MemoryMutationProposal>(
+      `/api/automations/${id}/domain`,
       { method: "POST", body: JSON.stringify(input) },
     );
   },

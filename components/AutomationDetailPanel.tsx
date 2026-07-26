@@ -5,6 +5,7 @@ import {
   Ban,
   Bot,
   Brain,
+  Download,
   FileClock,
   FileText,
   LoaderCircle,
@@ -14,21 +15,28 @@ import {
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { createMemoryUpdatePreview } from "@/lib/promptCompiler";
+import { validateJsonSchema, validateSchemaDefinition } from "@/lib/memoryKernel";
 import {
   ClientApiError,
   schedioApi,
 } from "@/lib/client/schedioApi";
 import type {
   AutomationWorkspacePayload,
+  JsonSchema,
+  JsonValue,
+  MemoryMutationOperation,
+  MemoryMutationProposal,
   MemoryStatus,
   PendingMemoryUpdate,
+  PreviewDomainChangeInput,
   ResultItem,
   RunStatus,
 } from "@/types/automation";
 import type { ScheduleItem } from "@/types/schedule";
 import { ResultWorkspace } from "./ResultWorkspace";
+import { AutomationLab } from "./AutomationLab";
 
-type DetailTab = "result" | "memory" | "prompt" | "runs";
+type DetailTab = "result" | "memory" | "prompt" | "runs" | "lab";
 
 interface AutomationDetailPanelProps {
   workspace: AutomationWorkspacePayload;
@@ -75,6 +83,7 @@ export function AutomationDetailPanel({
   const [tab, setTab] = useState<DetailTab>("result");
   const [busy, setBusy] = useState("");
   const [pendingUpdate, setPendingUpdate] = useState<PendingMemoryUpdate | null>(null);
+  const [pendingKernelProposal, setPendingKernelProposal] = useState<MemoryMutationProposal | null>(null);
   const [rawOutput, setRawOutput] = useState<string>();
   const [rawLoading, setRawLoading] = useState(false);
   const { automation } = workspace;
@@ -101,10 +110,33 @@ export function AutomationDetailPanel({
     }
   }
 
+  async function requestAsyncExport() {
+    setBusy("automation-export");
+    try {
+      const created = await schedioApi.createExportJob(automation.id, crypto.randomUUID());
+      onMessage("백그라운드 내보내기를 시작했습니다.");
+      for (let attempt = 0; attempt < 35; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+        const job = await schedioApi.exportJob(created.id);
+        if (job.status === "succeeded") {
+          window.location.assign(schedioApi.exportDownloadUrl(job.id));
+          onMessage("내보내기 파일을 준비했습니다.");
+          return;
+        }
+        if (job.status === "failed") throw new Error(`내보내기 실패: ${job.errorCode ?? "EXPORT_FAILED"}`);
+      }
+      throw new Error("내보내기가 계속 처리 중입니다. 잠시 후 다시 확인하세요.");
+    } catch (error) {
+      onMessage(actionErrorMessage(error), "error");
+    } finally {
+      setBusy("");
+    }
+  }
+
   function proposeUpdate(item: ResultItem, nextStatus: MemoryStatus) {
     const memoryItem = workspace.memoryItems.find(
-      (memory) => memory.subject === item.subject,
-    );
+      (memory) => memory.id === item.memoryRecordId,
+    ) ?? workspace.memoryItems.find((memory) => memory.subject === item.subject);
     if (!memoryItem) {
       setTab("memory");
       onMessage("연결된 메모리가 없습니다. 먼저 메모리 탭에서 추적 항목을 추가해 주세요.", "error");
@@ -163,6 +195,7 @@ export function AutomationDetailPanel({
     { id: "memory", label: "메모리", icon: Brain },
     { id: "prompt", label: "프롬프트", icon: Bot },
     { id: "runs", label: "실행 이력", icon: FileClock },
+    { id: "lab", label: "Automation Lab", icon: Settings2 },
   ];
 
   return (
@@ -178,6 +211,7 @@ export function AutomationDetailPanel({
             key={automation.revision}
             workspace={workspace}
             busy={busy}
+            onExport={requestAsyncExport}
             onSave={async (input) => {
               const next = await execute(
                 "automation-save",
@@ -231,8 +265,26 @@ export function AutomationDetailPanel({
             role="tab"
             aria-selected={tab === id}
             aria-controls={`detail-panel-${id}`}
+            tabIndex={tab === id ? 0 : -1}
             className={tab === id ? "active" : ""}
             onClick={() => setTab(id)}
+            onKeyDown={(event) => {
+              const currentIndex = tabs.findIndex((item) => item.id === id);
+              const nextIndex = event.key === "ArrowRight"
+                ? (currentIndex + 1) % tabs.length
+                : event.key === "ArrowLeft"
+                  ? (currentIndex - 1 + tabs.length) % tabs.length
+                  : event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? tabs.length - 1
+                      : -1;
+              if (nextIndex < 0) return;
+              event.preventDefault();
+              const nextTab = tabs[nextIndex].id;
+              setTab(nextTab);
+              document.getElementById(`detail-tab-${nextTab}`)?.focus();
+            }}
           >
             <Icon size={15} aria-hidden="true" /> {label}
           </button>
@@ -273,16 +325,20 @@ export function AutomationDetailPanel({
             onApplyPendingUpdate={applyPendingUpdate}
             onCancelPendingUpdate={() => setPendingUpdate(null)}
             onRestoreMemory={async (version) => {
-              const next = await execute(
-                `memory-restore-${version}`,
-                () => schedioApi.restoreMemory(automation.id, {
+              const proposal = await execute(
+                `memory-restore-preview-${version}`,
+                () => schedioApi.previewMemoryRestore(automation.id, {
                   version,
                   expectedRevision: automation.revision,
                   expectedMemoryVersion: automation.memoryVersion,
+                  expectedSchemaVersion: automation.memorySchemaVersion,
                 }),
-                `Memory v${version}의 상태를 새 버전으로 복원했습니다.`,
+                `Memory v${version} 복원 영향을 준비했습니다. 메모리 탭에서 승인해 주세요.`,
               );
-              if (next) onWorkspaceChange(next);
+              if (proposal) {
+                setPendingKernelProposal(proposal);
+                setTab("memory");
+              }
             }}
             rawOutput={rawOutput}
             isRawLoading={rawLoading}
@@ -294,30 +350,69 @@ export function AutomationDetailPanel({
           <MemoryTab
             workspace={workspace}
             busy={busy}
-            onChange={async (input) => {
-              const next = await execute(
-                `memory-${input.memoryItemId ?? "new"}`,
-                () => schedioApi.updateMemory(automation.id, {
+            pendingProposal={pendingKernelProposal}
+            onPreview={async (operations) => {
+              const proposal = await execute(
+                "memory-preview",
+                () => schedioApi.previewMemoryMutation(automation.id, {
                   expectedRevision: automation.revision,
                   expectedMemoryVersion: automation.memoryVersion,
-                  ...input,
+                  expectedSchemaVersion: automation.memorySchemaVersion,
+                  operations,
                 }),
-                "새 메모리 버전을 저장했습니다.",
+                "변경 영향을 준비했습니다. 내용을 확인한 뒤 승인해 주세요.",
               );
-              if (next) onWorkspaceChange(next);
-              return Boolean(next);
+              if (proposal) setPendingKernelProposal(proposal);
+              return Boolean(proposal);
+            }}
+            onPreviewDomain={async (input) => {
+              const proposal = await execute(
+                "domain-preview",
+                () => schedioApi.previewDomainChange(automation.id, {
+                  ...input,
+                  expectedRevision: automation.revision,
+                  expectedMemoryVersion: automation.memoryVersion,
+                  expectedSchemaVersion: automation.memorySchemaVersion,
+                }),
+                "도메인·스키마 변경 영향을 준비했습니다.",
+              );
+              if (proposal) setPendingKernelProposal(proposal);
+              return Boolean(proposal);
+            }}
+            onApprove={async (proposalId) => {
+              const result = await execute(
+                `memory-approve-${proposalId}`,
+                () => schedioApi.approveMemoryMutation(automation.id, proposalId),
+                "승인한 변경을 새 메모리 버전으로 반영했습니다.",
+              );
+              if (result) {
+                onWorkspaceChange(result.workspace);
+                setPendingKernelProposal(null);
+              }
+            }}
+            onReject={async (proposalId) => {
+              const result = await execute(
+                `memory-reject-${proposalId}`,
+                () => schedioApi.rejectMemoryMutation(automation.id, proposalId),
+                "변경 제안을 거절했습니다.",
+              );
+              if (result) {
+                setPendingKernelProposal(null);
+                await onRefresh();
+              }
             }}
             onRestore={async (version) => {
-              const next = await execute(
-                `memory-restore-${version}`,
-                () => schedioApi.restoreMemory(automation.id, {
+              const proposal = await execute(
+                `memory-restore-preview-${version}`,
+                () => schedioApi.previewMemoryRestore(automation.id, {
                   version,
                   expectedRevision: automation.revision,
                   expectedMemoryVersion: automation.memoryVersion,
+                  expectedSchemaVersion: automation.memorySchemaVersion,
                 }),
-                `Memory v${version}의 상태를 새 버전으로 복원했습니다.`,
+                `Memory v${version} 복원 영향을 준비했습니다.`,
               );
-              if (next) onWorkspaceChange(next);
+              if (proposal) setPendingKernelProposal(proposal);
             }}
           />
         ) : null}
@@ -378,6 +473,9 @@ export function AutomationDetailPanel({
             }}
           />
         ) : null}
+        {tab === "lab" ? (
+          <AutomationLab workspace={workspace} onRefresh={onRefresh} onMessage={onMessage} />
+        ) : null}
       </div>
     </section>
   );
@@ -387,12 +485,14 @@ function AutomationSettingsForm({
   workspace,
   busy,
   onSave,
+  onExport,
   onArchive,
   onDelete,
 }: {
   workspace: AutomationWorkspacePayload;
   busy: string;
   onSave: (input: Parameters<typeof schedioApi.updateAutomation>[1]) => Promise<void>;
+  onExport: () => Promise<void>;
   onArchive: () => Promise<void>;
   onDelete: (confirmationName: string) => Promise<void>;
 }) {
@@ -402,14 +502,16 @@ function AutomationSettingsForm({
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const scheduleKind = String(data.get("scheduleKind")) as typeof automation.scheduleKind;
-    const selectedWeekday = Number(data.get("weekday") ?? 1);
+    const selectedWeekdays = data.getAll("weekdays")
+      .map(Number)
+      .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
     await onSave({
       expectedRevision: automation.revision,
       name: String(data.get("name") ?? ""),
       description: String(data.get("description") ?? ""),
       scheduleKind,
       weekdays: scheduleKind === "weekly"
-        ? [selectedWeekday]
+        ? selectedWeekdays
         : scheduleKind === "weekdays"
           ? [1, 2, 3, 4, 5]
           : [],
@@ -440,26 +542,21 @@ function AutomationSettingsForm({
         <label><span>실행 시간</span><input name="time" type="time" defaultValue={automation.time} /></label>
       </div>
       <div className="form-row">
-        <label>
-          <span>주간 실행 요일</span>
-          <select name="weekday" defaultValue={automation.weekdays[0] ?? 1}>
-            <option value={1}>월요일</option>
-            <option value={2}>화요일</option>
-            <option value={3}>수요일</option>
-            <option value={4}>목요일</option>
-            <option value={5}>금요일</option>
-            <option value={6}>토요일</option>
-            <option value={0}>일요일</option>
-          </select>
-        </label>
+        <fieldset className="weekday-checkboxes">
+          <legend>주간 실행 요일</legend>
+          {[[1, "월"], [2, "화"], [3, "수"], [4, "목"], [5, "금"], [6, "토"], [0, "일"]].map(([day, label]) => (
+            <label key={day}><input type="checkbox" name="weekdays" value={day} defaultChecked={automation.weekdays.includes(Number(day))} /> {label}</label>
+          ))}
+        </fieldset>
         <label>
           <span>시간대</span>
-          <select name="timezone" defaultValue={automation.timezone}>
-            <option>Asia/Seoul</option>
-            <option>America/New_York</option>
-            <option>Europe/London</option>
-            <option>UTC</option>
-          </select>
+          <input name="timezone" list="schedio-timezones" defaultValue={automation.timezone} required />
+          <datalist id="schedio-timezones">
+            <option value="Asia/Seoul" />
+            <option value="America/New_York" />
+            <option value="Europe/London" />
+            <option value="UTC" />
+          </datalist>
         </label>
       </div>
       <label><span>모델</span><input name="model" defaultValue={automation.model} /></label>
@@ -471,12 +568,16 @@ function AutomationSettingsForm({
         </select>
       </label>
       <div className="settings-actions">
+        <button className="secondary-button" type="button" onClick={() => void onExport()} disabled={Boolean(busy)}>
+          {busy === "automation-export" ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
+          안전한 내보내기
+        </button>
         <a
           className="secondary-button"
           href={schedioApi.exportUrl(automation.id)}
           download
         >
-          데이터 내보내기
+          즉시 JSON
         </a>
         <button className="secondary-button danger-button" type="button" onClick={() => void onArchive()} disabled={Boolean(busy)}>
           <Archive size={14} aria-hidden="true" /> 보관
@@ -515,120 +616,372 @@ function AutomationSettingsForm({
   );
 }
 
+function parseFlexibleJson(value: string): JsonValue {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  try {
+    return JSON.parse(trimmed) as JsonValue;
+  } catch {
+    return trimmed;
+  }
+}
+
+function parseOptionalSchema(value: string) {
+  if (!value.trim()) return undefined;
+  const parsed = JSON.parse(value) as unknown;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("JSON Schema는 객체여야 합니다.");
+  }
+  return parsed as JsonSchema;
+}
+
+function inferJsonSchema(value: JsonValue): JsonSchema {
+  if (value === null) return { type: "null" };
+  if (Array.isArray(value)) return { type: "array", items: value[0] === undefined ? {} : inferJsonSchema(value[0]) };
+  if (typeof value === "object") {
+    const properties = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, inferJsonSchema(item)]));
+    return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
+  }
+  return { type: typeof value as "string" | "number" | "boolean" };
+}
+
 function MemoryTab({
   workspace,
   busy,
-  onChange,
+  pendingProposal,
+  onPreview,
+  onPreviewDomain,
+  onApprove,
+  onReject,
   onRestore,
 }: {
   workspace: AutomationWorkspacePayload;
   busy: string;
-  onChange: (input: {
-    memoryItemId?: string;
-    subject?: string;
-    nextStatus: MemoryStatus;
-    nextNote?: string;
-    nextPriority?: number;
-  }) => Promise<boolean>;
+  pendingProposal: MemoryMutationProposal | null;
+  onPreview: (operations: MemoryMutationOperation[]) => Promise<boolean>;
+  onPreviewDomain: (
+    input: Omit<PreviewDomainChangeInput, "expectedRevision" | "expectedMemoryVersion" | "expectedSchemaVersion">,
+  ) => Promise<boolean>;
+  onApprove: (proposalId: string) => Promise<void>;
+  onReject: (proposalId: string) => Promise<void>;
   onRestore: (version: number) => Promise<void>;
 }) {
+  const [formError, setFormError] = useState("");
+  const [domainTestResult, setDomainTestResult] = useState("");
+  const currentProposal = pendingProposal
+    ?? workspace.memoryMutationProposals.find((proposal) => proposal.status === "pending")
+    ?? null;
+
   return (
     <div className="detail-tab-panel memory-tab">
       <header>
         <div>
-          <h2>다음 실행 메모리</h2>
-          <p>모든 변경은 이벤트와 스냅샷으로 기록되며, 사용자가 승인한 상태만 다음 실행에 반영됩니다.</p>
+          <h2>범용 메모리 커널</h2>
+          <p>도메인 값과 관리 상태를 분리하며, 미리 본 변경만 승인 후 새 버전으로 반영합니다.</p>
         </div>
-        <span>v{workspace.automation.memoryVersion}</span>
+        <span>Memory v{workspace.automation.memoryVersion} · Schema v{workspace.automation.memorySchemaVersion}</span>
       </header>
-      <div className="memory-manage-list">
-        {workspace.memoryItems.map((item) => (
+
+      <section className="domain-contract-card" aria-labelledby="domain-contract-title">
+        <div className="domain-contract-summary">
+          <div>
+            <span>{workspace.domainDefinition.kind === "user_defined" ? "사용자 정의" : workspace.domainDefinition.kind === "predefined" ? "사전 정의" : "범용"}</span>
+            <h3 id="domain-contract-title">{workspace.domainDefinition.name}</h3>
+            <p>{workspace.domainDefinition.description}</p>
+          </div>
+          <dl>
+            <div><dt>Pack</dt><dd>{workspace.domainDefinition.packId}</dd></div>
+            <div><dt>정의</dt><dd>v{workspace.domainDefinition.version}</dd></div>
+            <div><dt>메모리 계약</dt><dd>{workspace.memorySchema.mode}</dd></div>
+          </dl>
+        </div>
+        <details className="domain-editor-details">
+          <summary>도메인 정의를 새 버전으로 변경</summary>
           <form
-            className="memory-manage-row"
-            key={item.id}
+            className="domain-definition-form"
             onSubmit={async (event) => {
               event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              await onChange({
-                memoryItemId: item.id,
-                nextStatus: String(data.get("status")) as MemoryStatus,
-                nextPriority: Number(data.get("priority")),
-                nextNote: String(data.get("note") ?? ""),
-              });
+              setFormError("");
+              const form = event.currentTarget;
+              const data = new FormData(form);
+              try {
+                const migrationText = String(data.get("migrationOperations") ?? "[]").trim() || "[]";
+                const migrationOperations = JSON.parse(migrationText) as MemoryMutationOperation[];
+                if (!Array.isArray(migrationOperations)) throw new Error("마이그레이션은 JSON 배열이어야 합니다.");
+                const validationText = String(data.get("validationRules") ?? "[]").trim() || "[]";
+                const validationRules = JSON.parse(validationText) as NonNullable<PreviewDomainChangeInput["validationRules"]>;
+                if (!Array.isArray(validationRules)) throw new Error("검증 규칙은 JSON 배열이어야 합니다.");
+                const evidenceText = String(data.get("evidenceRequirements") ?? "[]").trim() || "[]";
+                const evidenceRequirements = JSON.parse(evidenceText) as NonNullable<PreviewDomainChangeInput["evidenceRequirements"]>;
+                if (!Array.isArray(evidenceRequirements)) throw new Error("근거 요구사항은 JSON 배열이어야 합니다.");
+                await onPreviewDomain({
+                  kind: String(data.get("kind")) as PreviewDomainChangeInput["kind"],
+                  packId: String(data.get("packId")),
+                  name: String(data.get("name")),
+                  description: String(data.get("description") ?? ""),
+                  memorySchemaMode: String(data.get("memorySchemaMode")) as PreviewDomainChangeInput["memorySchemaMode"],
+                  memorySchema: parseOptionalSchema(String(data.get("memorySchema") ?? "")),
+                  reportSchema: parseOptionalSchema(String(data.get("reportSchema") ?? "")),
+                  promptFragment: String(data.get("promptFragment") ?? ""),
+                  dataRequirements: String(data.get("dataRequirements") ?? "")
+                    .split(/[\n,]/)
+                    .map((item) => item.trim())
+                    .filter(Boolean),
+                  validationRules,
+                  evidenceRequirements,
+                  migrationOperations,
+                  changeReason: String(data.get("changeReason") ?? ""),
+                });
+              } catch (error) {
+                setFormError(error instanceof Error ? error.message : "도메인 정의를 읽지 못했습니다.");
+              }
             }}
           >
-            <div>
-              <strong>{item.subject}</strong>
-              <small>{item.updatedById} · {new Date(item.updatedAt).toLocaleString("ko-KR")}</small>
+            <header className="domain-studio-header">
+              <div><span>Domain Studio</span><h3>도메인 계약 설계·검증</h3></div>
+              <small>선언형 설정만 실행됩니다.</small>
+            </header>
+            <div className="form-row">
+              <label><span>제공 형태</span>
+                <select name="kind" defaultValue={workspace.domainDefinition.kind}>
+                  <option value="generic">범용 자유형</option>
+                  <option value="user_defined">사용자 정의형</option>
+                  <option value="predefined">사전 정의형</option>
+                </select>
+              </label>
+              <label><span>Domain pack</span>
+                <select name="packId" defaultValue={workspace.domainDefinition.packId}>
+                  {workspace.domainPacks.map((pack) => (
+                    <option key={pack.id} value={pack.id}>{pack.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label><span>메모리 계약</span>
+                <select name="memorySchemaMode" defaultValue={workspace.memorySchema.mode}>
+                  <option value="schemaless">자유형</option>
+                  <option value="json_schema">JSON Schema</option>
+                </select>
+              </label>
             </div>
-            <select name="status" defaultValue={item.status} aria-label={`${item.subject} 상태`}>
-              {memoryStatuses.map((status) => (
-                <option key={status.value} value={status.value}>{status.label}</option>
-              ))}
-            </select>
-            <input name="priority" type="number" min={0} max={100} defaultValue={item.priority} aria-label={`${item.subject} 우선순위`} />
-            <input name="note" defaultValue={item.note ?? ""} placeholder="사용자 메모" aria-label={`${item.subject} 메모`} />
-            <button className="secondary-button" type="submit" disabled={Boolean(busy)}>저장</button>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={(event) => {
+                const form = event.currentTarget.form;
+                if (!form) return;
+                const selectedPackId = (form.elements.namedItem("packId") as HTMLSelectElement | null)?.value;
+                const pack = workspace.domainPacks.find((item) => item.id === selectedPackId);
+                if (!pack || pack.kind !== "predefined") {
+                  setFormError("복제할 사전 정의 pack을 먼저 선택하세요.");
+                  return;
+                }
+                const setValue = (name: string, value: string) => {
+                  const control = form.elements.namedItem(name);
+                  if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement || control instanceof HTMLSelectElement) {
+                    control.value = value;
+                  }
+                };
+                setValue("kind", "user_defined");
+                setValue("packId", "generic");
+                setValue("name", `${pack.name} 복제본`);
+                setValue("description", pack.description);
+                setValue("memorySchemaMode", pack.memorySchema ? "json_schema" : "schemaless");
+                setValue("memorySchema", pack.memorySchema ? JSON.stringify(pack.memorySchema, null, 2) : "");
+                setValue("reportSchema", pack.reportSchema ? JSON.stringify(pack.reportSchema, null, 2) : "");
+                setValue("dataRequirements", pack.dataRequirements.join("\n"));
+                setValue("evidenceRequirements", JSON.stringify(pack.evidenceRequirements, null, 2));
+                setValue("validationRules", "[]");
+                setFormError("");
+              }}
+            >사전 정의 Pack을 사용자 정의형으로 복제</button>
+            <label><span>도메인 이름</span><input name="name" required defaultValue={workspace.domainDefinition.name} /></label>
+            <label><span>설명</span><textarea name="description" rows={2} defaultValue={workspace.domainDefinition.description} /></label>
+            <label><span>메모리 JSON Schema</span><textarea name="memorySchema" rows={8} defaultValue={workspace.memorySchema.schema ? JSON.stringify(workspace.memorySchema.schema, null, 2) : ""} placeholder="자유형이면 비워 두세요" /></label>
+            <label><span>리포트 JSON Schema</span><textarea name="reportSchema" rows={5} defaultValue={workspace.domainDefinition.reportSchema ? JSON.stringify(workspace.domainDefinition.reportSchema, null, 2) : ""} /></label>
+            <label><span>근거 요구사항</span><textarea name="evidenceRequirements" rows={6} defaultValue={JSON.stringify(workspace.domainDefinition.evidenceRequirements, null, 2)} /></label>
+            <fieldset className="domain-sample-tester">
+              <legend>샘플 레코드 검사</legend>
+              <textarea name="sampleRecord" rows={6} defaultValue={JSON.stringify(workspace.memoryRecords[0] ? {
+                namespace: workspace.memoryRecords[0].namespace,
+                recordType: workspace.memoryRecords[0].recordType,
+                ...(workspace.memoryRecords[0].key ? { key: workspace.memoryRecords[0].key } : {}),
+                label: workspace.memoryRecords[0].label,
+                value: workspace.memoryRecords[0].value,
+              } : { namespace: "general", recordType: "note", label: "Sample", value: {} }, null, 2)} />
+              <div className="domain-studio-actions">
+                <button type="button" className="secondary-button" onClick={(event) => {
+                  const form = event.currentTarget.form;
+                  if (!form) return;
+                  try {
+                    const sampleControl = form.elements.namedItem("sampleRecord") as HTMLTextAreaElement;
+                    const schemaControl = form.elements.namedItem("memorySchema") as HTMLTextAreaElement;
+                    schemaControl.value = JSON.stringify(inferJsonSchema(JSON.parse(sampleControl.value) as JsonValue), null, 2);
+                    (form.elements.namedItem("memorySchemaMode") as unknown as HTMLSelectElement).value = "json_schema";
+                    setDomainTestResult("샘플에서 기본 JSON Schema를 만들었습니다.");
+                  } catch (error) {
+                    setDomainTestResult(error instanceof Error ? error.message : "샘플을 읽지 못했습니다.");
+                  }
+                }}>샘플에서 Schema 만들기</button>
+                <button type="button" className="secondary-button" onClick={(event) => {
+                  const form = event.currentTarget.form;
+                  if (!form) return;
+                  try {
+                    const schema = parseOptionalSchema((form.elements.namedItem("memorySchema") as HTMLTextAreaElement).value);
+                    const sample = JSON.parse((form.elements.namedItem("sampleRecord") as HTMLTextAreaElement).value) as JsonValue;
+                    const issues = schema ? [...validateSchemaDefinition(schema), ...validateJsonSchema(sample, schema)] : [];
+                    setDomainTestResult(issues.length
+                      ? issues.map((issue) => `${issue.path || "/"}: ${issue.message}`).join("\n")
+                      : "샘플 레코드가 계약을 통과했습니다.");
+                  } catch (error) {
+                    setDomainTestResult(error instanceof Error ? error.message : "샘플을 검사하지 못했습니다.");
+                  }
+                }}>샘플 검증</button>
+              </div>
+              {domainTestResult ? <pre aria-live="polite">{domainTestResult}</pre> : null}
+            </fieldset>
+            <label><span>도메인 프롬프트 조각</span><textarea name="promptFragment" rows={3} defaultValue={workspace.domainDefinition.promptFragment ?? ""} /></label>
+            <label><span>데이터 요구사항</span><textarea name="dataRequirements" rows={2} defaultValue={workspace.domainDefinition.dataRequirements.join("\n")} /></label>
+            <label><span>선언형 검증 규칙</span><textarea name="validationRules" rows={5} defaultValue={JSON.stringify(workspace.domainDefinition.validationRules, null, 2)} aria-describedby="validation-rules-help" /></label>
+            <p className="field-help" id="validation-rules-help">임의 코드는 실행하지 않습니다. required, equals, not_equals, contains 연산자만 지원합니다.</p>
+            <label><span>레코드 마이그레이션 작업</span><textarea name="migrationOperations" rows={4} defaultValue="[]" aria-describedby="migration-help" /></label>
+            <p className="field-help" id="migration-help">새 스키마와 충돌하는 레코드가 있을 때만 범용 mutation 작업 배열을 입력합니다.</p>
+            <label><span>변경 이유</span><input name="changeReason" required placeholder="새 계약이 필요한 이유" /></label>
+            {formError ? <p className="form-error" role="alert">{formError}</p> : null}
+            <button className="secondary-button" type="submit" disabled={Boolean(busy)}>변경 영향 미리보기</button>
+          </form>
+        </details>
+      </section>
+
+      {currentProposal ? (
+        <section className="kernel-proposal-card" aria-labelledby="kernel-proposal-title">
+          <span>{currentProposal.proposalType === "schema_migration" ? "도메인·스키마 변경 제안" : currentProposal.proposalType === "domain_change" ? "도메인 정의 변경 제안" : "메모리 변경 제안"}</span>
+          <h3 id="kernel-proposal-title">{currentProposal.preview.summary}</h3>
+          <p>{currentProposal.proposalType === "domain_change" && currentProposal.operations.length === 0
+            ? `승인 후 메모리 스키마와 Memory v${currentProposal.expectedMemoryVersion}은 유지됩니다.`
+            : `승인 후 Memory v${currentProposal.expectedMemoryVersion + 1}이 생성됩니다.`}</p>
+          {currentProposal.preview.warnings.length ? (
+            <ul>{currentProposal.preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+          ) : null}
+          <details>
+            <summary>다음 실행 프롬프트 영향 확인</summary>
+            <pre>{currentProposal.preview.promptImpact}</pre>
+          </details>
+          <details>
+            <summary>변경 전후 JSON 확인</summary>
+            <pre>{JSON.stringify({ before: currentProposal.preview.before, after: currentProposal.preview.after }, null, 2)}</pre>
+          </details>
+          <div className="kernel-proposal-actions">
+            <button className="secondary-button" type="button" disabled={Boolean(busy)} onClick={() => void onReject(currentProposal.id)}>거절</button>
+            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={() => void onApprove(currentProposal.id)}>
+              {busy.startsWith("memory-approve") ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : null} 승인하고 적용
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      <div className="memory-record-list">
+        {workspace.memoryRecords.map((record) => (
+          <form
+            className="memory-record-row"
+            key={`${record.id}-${record.updatedAt}`}
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setFormError("");
+              const data = new FormData(event.currentTarget);
+              await onPreview([{
+                operation: "replace",
+                recordId: record.id,
+                namespace: String(data.get("namespace")),
+                recordType: String(data.get("recordType")),
+                key: String(data.get("key") ?? "") || undefined,
+                label: String(data.get("label")),
+                value: parseFlexibleJson(String(data.get("value") ?? "")),
+                managementState: String(data.get("managementState")) as MemoryStatus,
+                managementNote: String(data.get("managementNote") ?? "") || undefined,
+                priority: Number(data.get("priority")),
+                tags: String(data.get("tags") ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
+              }]);
+            }}
+          >
+            <div className="memory-record-heading">
+              <div><strong>{record.label}</strong><small>{record.namespace}/{record.recordType}{record.key ? `/${record.key}` : ""}</small></div>
+              <button className="danger-button" type="button" disabled={Boolean(busy)} onClick={() => void onPreview([{ operation: "remove", recordId: record.id }])}>제거 미리보기</button>
+            </div>
+            <div className="memory-record-fields">
+              <input name="namespace" required defaultValue={record.namespace} aria-label={`${record.label} namespace`} />
+              <input name="recordType" required defaultValue={record.recordType} aria-label={`${record.label} recordType`} />
+              <input name="key" defaultValue={record.key ?? ""} placeholder="선택 key" aria-label={`${record.label} key`} />
+              <input name="label" required defaultValue={record.label} aria-label={`${record.label} label`} />
+              <select name="managementState" defaultValue={record.managementState} aria-label={`${record.label} 관리 상태`}>
+                {memoryStatuses.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}
+              </select>
+              <input name="priority" type="number" min={0} max={100} defaultValue={record.priority} aria-label={`${record.label} 우선순위`} />
+              <input name="tags" defaultValue={record.tags.join(", ")} placeholder="태그, 쉼표 구분" aria-label={`${record.label} 태그`} />
+              <input name="managementNote" defaultValue={record.managementNote ?? ""} placeholder="선택 관리 메모" aria-label={`${record.label} 관리 메모`} />
+            </div>
+            <textarea name="value" rows={4} defaultValue={typeof record.value === "string" ? record.value : JSON.stringify(record.value, null, 2)} aria-label={`${record.label} 값`} />
+            <div className="memory-record-meta"><small>Schema v{record.schemaVersion} · {record.updatedById} · {new Date(record.updatedAt).toLocaleString("ko-KR")}</small><button className="secondary-button" type="submit" disabled={Boolean(busy)}>변경 미리보기</button></div>
           </form>
         ))}
-        {!workspace.memoryItems.length ? (
-          <div className="empty-state compact-empty-state">
-            <p>저장된 메모리가 없습니다.</p>
-          </div>
-        ) : null}
+        {!workspace.memoryRecords.length ? <div className="empty-state compact-empty-state"><p>저장된 메모리 레코드가 없습니다.</p></div> : null}
       </div>
+
       <form
-        className="memory-add-form"
+        className="memory-record-add-form"
         onSubmit={async (event) => {
           event.preventDefault();
           const form = event.currentTarget;
           const data = new FormData(form);
-          const changed = await onChange({
-            subject: String(data.get("subject") ?? ""),
-            nextStatus: String(data.get("status")) as MemoryStatus,
-            nextPriority: Number(data.get("priority")),
-            nextNote: String(data.get("note") ?? ""),
-          });
-          if (changed) form.reset();
+          const created = await onPreview([{
+            operation: "create",
+            namespace: String(data.get("namespace")),
+            recordType: String(data.get("recordType")),
+            key: String(data.get("key") ?? "") || undefined,
+            label: String(data.get("label")),
+            value: parseFlexibleJson(String(data.get("value") ?? "")),
+            managementState: String(data.get("managementState")) as MemoryStatus,
+            managementNote: String(data.get("managementNote") ?? "") || undefined,
+            priority: Number(data.get("priority")),
+            tags: String(data.get("tags") ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
+          }]);
+          if (created) form.reset();
         }}
       >
-        <input name="subject" required placeholder="새 추적 주제" aria-label="새 메모리 주제" />
-        <select name="status" defaultValue="tracking" aria-label="새 메모리 상태">
-          {memoryStatuses.map((status) => (
-            <option key={status.value} value={status.value}>{status.label}</option>
-          ))}
-        </select>
-        <input name="priority" type="number" min={0} max={100} defaultValue={50} aria-label="새 메모리 우선순위" />
-        <input name="note" placeholder="사용자 메모" aria-label="새 메모리 메모" />
-        <button className="primary-button" type="submit" disabled={Boolean(busy)}>메모리 추가</button>
+        <h3>범용 레코드 추가</h3>
+        <div className="memory-record-fields">
+          <input name="namespace" required defaultValue="general" placeholder="namespace" />
+          <input name="recordType" required defaultValue="note" placeholder="recordType" />
+          <input name="key" placeholder="선택 key" />
+          <input name="label" required placeholder="표시 이름" />
+          <select name="managementState" defaultValue="tracking">{memoryStatuses.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}</select>
+          <input name="priority" type="number" min={0} max={100} defaultValue={50} />
+          <input name="tags" placeholder="태그, 쉼표 구분" />
+          <input name="managementNote" placeholder="선택 관리 메모" />
+        </div>
+        <textarea name="value" rows={4} placeholder={'문자열 또는 {"임의": "JSON"}'} />
+        <button className="primary-button" type="submit" disabled={Boolean(busy)}>추가 영향 미리보기</button>
       </form>
+
       <div className="version-audit-grid">
         <section>
-          <h3>스냅샷</h3>
+          <h3>메모리 스냅샷</h3>
           {workspace.memorySnapshots.map((snapshot) => (
             <div className="audit-row" key={snapshot.id}>
-              <span>
-                <strong>Memory v{snapshot.version}</strong>
-                <small>{snapshot.createdById} · {new Date(snapshot.createdAt).toLocaleString("ko-KR")}</small>
-              </span>
-              {snapshot.version !== workspace.automation.memoryVersion ? (
-                <button type="button" onClick={() => void onRestore(snapshot.version)} disabled={Boolean(busy)}>
-                  <RotateCcw size={13} aria-hidden="true" /> 복원
-                </button>
-              ) : <small>현재</small>}
+              <span><strong>Memory v{snapshot.version}</strong><small>Schema v{snapshot.schemaVersion} · Domain v{snapshot.domainDefinitionVersion} · {snapshot.records.length}개</small></span>
+              {snapshot.version !== workspace.automation.memoryVersion ? <button type="button" onClick={() => void onRestore(snapshot.version)} disabled={Boolean(busy)}><RotateCcw size={13} aria-hidden="true" /> 복원 미리보기</button> : <small>현재</small>}
             </div>
+          ))}
+        </section>
+        <section>
+          <h3>불변 계약 버전</h3>
+          {workspace.domainDefinitions.map((definition) => (
+            <div className="audit-row" key={definition.id}><span><strong>Domain v{definition.version} · {definition.name}</strong><small>{definition.kind} · pack {definition.packId} · Schema v{definition.memorySchemaVersion}</small></span>{definition.version === workspace.automation.domainDefinitionVersion ? <small>현재</small> : null}</div>
           ))}
         </section>
         <section>
           <h3>변경 감사 이력</h3>
           {workspace.memoryEvents.slice(0, 20).map((event) => (
-            <details className="audit-row" key={event.id}>
-              <summary>
-                <strong>{event.eventType}</strong>
-                <small>{event.actorId} · {new Date(event.createdAt).toLocaleString("ko-KR")}</small>
-              </summary>
-              <pre>{JSON.stringify({ before: event.before, after: event.after }, null, 2)}</pre>
-            </details>
+            <details className="audit-row" key={event.id}><summary><strong>{event.eventType}</strong><small>Schema v{event.schemaVersion} · {event.actorId} · {new Date(event.createdAt).toLocaleString("ko-KR")}</small></summary><pre>{JSON.stringify({ before: event.before, after: event.after }, null, 2)}</pre></details>
           ))}
         </section>
       </div>

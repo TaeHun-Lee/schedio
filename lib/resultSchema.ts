@@ -2,6 +2,8 @@ import type {
   NormalizationStatus,
   StructuredResult,
 } from "@/types/automation";
+import { validateJsonSchema } from "./memoryKernel.ts";
+import type { JsonSchema } from "@/types/domain";
 
 const memoryStatuses = [
   "tracking",
@@ -14,6 +16,7 @@ const memoryStatuses = [
 
 const resultItemKeys = [
   "id",
+  "memoryRecordId",
   "subject",
   "title",
   "summary",
@@ -24,11 +27,14 @@ const actionItemKeys = ["id", "title", "description", "priority"] as const;
 const sourceItemKeys = ["id", "publisher", "title", "publishedAt", "url"] as const;
 const suggestionKeys = [
   "id",
+  "memoryRecordId",
   "subject",
   "recommendedStatus",
   "rationale",
 ] as const;
+const claimKeys = ["id", "statement", "evidenceIds", "inference"] as const;
 const resultKeys = [
+  "envelopeVersion",
   "headline",
   "executiveSummary",
   "changes",
@@ -36,6 +42,8 @@ const resultKeys = [
   "actionItems",
   "sources",
   "nextRunSuggestions",
+  "claims",
+  "domainData",
   "detail",
 ] as const;
 
@@ -46,6 +54,7 @@ const resultItemSchema = {
   required: resultItemKeys,
   properties: {
     id: nonEmptyStringSchema,
+    memoryRecordId: nonEmptyStringSchema,
     subject: nonEmptyStringSchema,
     title: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
@@ -59,6 +68,7 @@ export const structuredResultJsonSchema = {
   additionalProperties: false,
   required: resultKeys,
   properties: {
+    envelopeVersion: { type: "string", const: "1.0" },
     headline: nonEmptyStringSchema,
     executiveSummary: nonEmptyStringSchema,
     changes: { type: "array", items: resultItemSchema },
@@ -71,6 +81,7 @@ export const structuredResultJsonSchema = {
         required: actionItemKeys,
         properties: {
           id: nonEmptyStringSchema,
+          memoryRecordId: nonEmptyStringSchema,
           title: nonEmptyStringSchema,
           description: nonEmptyStringSchema,
           priority: { type: "string", enum: ["high", "medium", "low"] },
@@ -106,9 +117,35 @@ export const structuredResultJsonSchema = {
         },
       },
     },
+    claims: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: claimKeys,
+        properties: {
+          id: nonEmptyStringSchema,
+          statement: nonEmptyStringSchema,
+          evidenceIds: { type: "array", items: nonEmptyStringSchema, uniqueItems: true },
+          inference: { type: "boolean" },
+        },
+      },
+    },
+    domainData: {},
     detail: nonEmptyStringSchema,
   },
 } as const;
+
+export function createStructuredResultJsonSchema(reportSchema?: JsonSchema) {
+  if (!reportSchema) return structuredResultJsonSchema;
+  return {
+    ...structuredResultJsonSchema,
+    properties: {
+      ...structuredResultJsonSchema.properties,
+      domainData: reportSchema,
+    },
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -138,13 +175,24 @@ function isResultItem(value: unknown) {
     (key) => isNonEmptyString(value[key]),
   )
     && isEnum(value.tone, ["neutral", "positive", "warning"] as const)
-    && isEnum(value.memoryStatus, memoryStatuses);
+    && isEnum(value.memoryStatus, memoryStatuses)
+    && isNonEmptyString(value.memoryRecordId);
+}
+
+function isHttpUrl(value: unknown) {
+  if (!isNonEmptyString(value)) return false;
+  try {
+    return (["http:", "https:"] as string[]).includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
 }
 
 export function isStructuredResult(value: unknown): value is StructuredResult {
   if (!isRecord(value) || !hasOnlyKeys(value, resultKeys)) return false;
   if (
-    !isNonEmptyString(value.headline)
+    value.envelopeVersion !== "1.0"
+    || !isNonEmptyString(value.headline)
     || !isNonEmptyString(value.executiveSummary)
     || !isNonEmptyString(value.detail)
   ) return false;
@@ -165,20 +213,51 @@ export function isStructuredResult(value: unknown): value is StructuredResult {
     && isNonEmptyString(source.publisher)
     && isNonEmptyString(source.title)
     && isNonEmptyString(source.publishedAt)
-    && isNonEmptyString(source.url)
+    && isHttpUrl(source.url)
   ))) return false;
   return Array.isArray(value.nextRunSuggestions)
     && value.nextRunSuggestions.every((suggestion) => (
       isRecord(suggestion)
       && hasOnlyKeys(suggestion, suggestionKeys)
       && isNonEmptyString(suggestion.id)
+      && isNonEmptyString(suggestion.memoryRecordId)
       && isNonEmptyString(suggestion.subject)
       && isEnum(suggestion.recommendedStatus, memoryStatuses)
       && isNonEmptyString(suggestion.rationale)
-    ));
+    ))
+    && Array.isArray(value.claims)
+    && value.claims.every((claim) => (
+      isRecord(claim)
+      && hasOnlyKeys(claim, claimKeys)
+      && isNonEmptyString(claim.id)
+      && isNonEmptyString(claim.statement)
+      && Array.isArray(claim.evidenceIds)
+      && claim.evidenceIds.every(isNonEmptyString)
+      && new Set(claim.evidenceIds).size === claim.evidenceIds.length
+      && typeof claim.inference === "boolean"
+    ))
+    && value.domainData !== undefined;
 }
 
-export function parseStructuredResult(rawOutput: string): {
+function upgradeLegacyEnvelope(value: unknown) {
+  if (!isRecord(value) || Object.hasOwn(value, "envelopeVersion")) return value;
+  const withRecordIds = (items: unknown) => Array.isArray(items)
+    ? items.map((item) => isRecord(item) && !Object.hasOwn(item, "memoryRecordId")
+      ? { ...item, memoryRecordId: `legacy-subject:${String(item.subject ?? item.id ?? "unknown")}` }
+      : item)
+    : items;
+  return {
+    ...value,
+    changes: withRecordIds(value.changes),
+    findings: withRecordIds(value.findings),
+    nextRunSuggestions: withRecordIds(value.nextRunSuggestions),
+    envelopeVersion: "1.0",
+    claims: [],
+    domainData: null,
+  };
+}
+
+export function parseStructuredResult(rawOutput: string, reportSchema?: JsonSchema): {
   value?: StructuredResult;
   normalizationStatus: NormalizationStatus;
 } {
@@ -187,11 +266,11 @@ export function parseStructuredResult(rawOutput: string): {
   const candidate = fenced?.[1] ?? trimmed;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(candidate);
+    parsed = upgradeLegacyEnvelope(JSON.parse(candidate));
   } catch {
     return { normalizationStatus: "review_required" };
   }
-  if (!isStructuredResult(parsed)) {
+  if (!isStructuredResult(parsed) || validateJsonSchema(parsed.domainData, reportSchema).length) {
     return { normalizationStatus: "review_required" };
   }
   return {
@@ -202,6 +281,9 @@ export function parseStructuredResult(rawOutput: string): {
 
 export function createReviewRequiredResult(rawOutput: string): StructuredResult {
   return {
+    envelopeVersion: "1.0",
+    claims: [],
+    domainData: null,
     headline: "결과 형식을 자동으로 복구하지 못했습니다",
     executiveSummary: "모델 실행은 완료됐지만 결과가 Schedio의 구조화 계약을 충족하지 않아 사용자 검토가 필요합니다.",
     changes: [],

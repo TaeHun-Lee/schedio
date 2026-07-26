@@ -23,6 +23,9 @@ export const automationFixture: Automation = {
   status: "active",
   promptVersion: 3,
   memoryVersion: 8,
+  domainPackId: "generic",
+  domainDefinitionVersion: 1,
+  memorySchemaVersion: 1,
   revision: 4,
   nextRunAt: "2026-07-27T00:00:00.000Z",
   createdAt: "2026-07-20T00:00:00.000Z",
@@ -66,10 +69,12 @@ export const memoryFixtures: MemoryItem[] = [
 ];
 
 export const structuredResultFixture: StructuredResult = {
+  envelopeVersion: "1.0",
   headline: "기업용 AI 에이전트 도입이 확대됐습니다",
   executiveSummary: "운영 통제와 실제 배포 사례가 핵심 변화입니다.",
   changes: [{
     id: "change-1",
+    memoryRecordId: "memory-topic-ai-agent",
     subject: "기업용 AI 에이전트",
     title: "실제 배포 사례 증가",
     summary: "두 곳의 운영 사례가 새로 확인됐습니다.",
@@ -92,9 +97,17 @@ export const structuredResultFixture: StructuredResult = {
   }],
   nextRunSuggestions: [{
     id: "suggestion-1",
+    memoryRecordId: "memory-topic-ai-agent",
     subject: "기업용 AI 에이전트",
     recommendedStatus: "important",
     rationale: "운영 사례 변화를 우선 추적할 가치가 있습니다.",
   }],
+  claims: [{
+    id: "claim-1",
+    statement: "Enterprise AI agent deployments increased.",
+    evidenceIds: ["source-1"],
+    inference: false,
+  }],
+  domainData: { deploymentTrend: "increasing" },
   detail: "검증된 출처를 기준으로 주요 변화를 비교했습니다.",
 };

@@ -69,6 +69,12 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     await page.getByRole("tab", { name: "메모리" }).click();
     await expect(page.getByText("변경 감사 이력")).toBeVisible();
     await expect(page.getByText("Memory v2").first()).toBeVisible();
+    await page.getByText("도메인 정의를 새 버전으로 변경").click();
+    await page.getByLabel("Domain pack").selectOption("portfolio-tracker");
+    await page.getByRole("button", { name: "사전 정의 Pack을 사용자 정의형으로 복제" }).click();
+    await expect(page.getByLabel("제공 형태")).toHaveValue("user_defined");
+    await expect(page.getByLabel("Domain pack")).toHaveValue("generic");
+    await expect(page.getByLabel("메모리 JSON Schema")).not.toHaveValue("");
 
     await page.getByRole("tab", { name: "실행 이력" }).click();
     await expect(page.getByRole("columnheader", { name: "고정 버전" })).toBeVisible();

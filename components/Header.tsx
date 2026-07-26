@@ -1,4 +1,4 @@
-import { Bell, ChevronDown, Plus, Search } from "lucide-react";
+import { Bell, Plus, Search } from "lucide-react";
 
 interface HeaderProps {
   searchQuery: string;
@@ -6,6 +6,7 @@ interface HeaderProps {
   onCreateSchedule: () => void;
   viewerName?: string;
   attentionCount?: number;
+  onAttentionClick?: () => void;
 }
 
 export function Header({
@@ -14,6 +15,7 @@ export function Header({
   onCreateSchedule,
   viewerName = "Schedio User",
   attentionCount = 0,
+  onAttentionClick,
 }: HeaderProps) {
   const initials = viewerName
     .split(/\s+/)
@@ -48,17 +50,17 @@ export function Header({
         <button
           className="icon-button notification-button"
           type="button"
+          onClick={onAttentionClick}
           aria-label={`확인이 필요한 작업 ${attentionCount}건`}
         >
           <Bell size={22} aria-hidden="true" />
           {attentionCount ? <span className="notification-dot" aria-hidden="true" /> : null}
         </button>
 
-        <button className="profile-button" type="button" aria-label={`${viewerName} 사용자 메뉴`}>
+        <div className="profile-button" aria-label={`${viewerName} 사용자`}>
           <span className="avatar" aria-hidden="true">{initials || "SU"}</span>
           <span className="profile-name">{viewerName}</span>
-          <ChevronDown size={18} aria-hidden="true" />
-        </button>
+        </div>
 
         <button
           className="primary-button create-button"

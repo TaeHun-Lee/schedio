@@ -1,9 +1,12 @@
 import { AppError } from "@/lib/server/errors";
+import { resolveDomainPack } from "@/lib/domainRegistry";
+import { collectEvidence } from "@/lib/evidenceFabric";
 import type {
   Automation,
   ExecutionInput,
   RunTrigger,
 } from "@/types/automation";
+import type { EvidenceRequirement } from "@/types/domain";
 
 const MAX_VARIABLES = 20;
 const MAX_VARIABLE_LENGTH = 2_000;
@@ -43,11 +46,7 @@ export async function collectExecutionInput(input: {
   const capturedAt = new Date().toISOString();
   return {
     capturedAt,
-    source: input.trigger === "scheduled"
-      ? "scheduled"
-      : input.trigger === "retry"
-        ? "retry"
-        : "manual",
+    source: input.trigger,
     variables: {
       automationPurpose: input.automation.description,
       outputTemplate: input.automation.outputTemplate,
@@ -57,4 +56,25 @@ export async function collectExecutionInput(input: {
     },
     previousRunSummary: input.previousRunSummary?.slice(0, 4_000),
   };
+}
+
+export async function collectExecutionContext(input: {
+  automation: Automation;
+  trigger: RunTrigger;
+  scheduledFor?: string;
+  variables?: Record<string, string>;
+  previousRunSummary?: string;
+  evidenceRequirements?: EvidenceRequirement[];
+}) {
+  const executionInput = await collectExecutionInput(input);
+  const pack = resolveDomainPack(input.automation.domainPackId);
+  const requirements = input.evidenceRequirements?.length
+    ? input.evidenceRequirements
+    : pack.evidenceRequirements;
+  const collected = await collectEvidence({
+    requirements,
+    variables: executionInput.variables,
+    capturedAt: executionInput.capturedAt,
+  });
+  return { executionInput, evidenceItems: collected.items, evidenceCoverage: collected.coverage };
 }

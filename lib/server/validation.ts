@@ -1,5 +1,9 @@
 import { AppError } from "@/lib/server/errors";
 import { validateScheduleDefinition } from "@/lib/schedule";
+import {
+  validateDeclarativeRuleDefinitions,
+  validateSchemaDefinition,
+} from "@/lib/memoryKernel";
 import type {
   AutomationPreviewInput,
   CreateAutomationInput,
@@ -8,6 +12,11 @@ import type {
   ScheduleKind,
   UpdateAutomationInput,
 } from "@/types/automation";
+import type {
+  DeclarativeValidationRule,
+  JsonValue,
+  MemoryManagementState,
+} from "@/types/domain";
 
 const MAX_JSON_BYTES = 64 * 1024;
 const scheduleKinds = new Set<ScheduleKind>([
@@ -24,6 +33,7 @@ const memoryStatuses = new Set<MemoryStatus>([
   "resolved",
   "ignored",
 ]);
+const managementStates = memoryStatuses as Set<MemoryManagementState>;
 const outputTemplates = new Set<OutputTemplateType>([
   "briefing",
   "report",
@@ -59,6 +69,22 @@ function cleanText(value: unknown, field: string, maxLength: number) {
     );
   }
   return cleaned;
+}
+
+function cleanOptionalText(value: unknown, field: string, maxLength: number) {
+  if (value === undefined || value === null || value === "") return undefined;
+  return cleanText(value, field, maxLength);
+}
+
+function assertJsonValue(value: unknown, field: string): asserts value is JsonValue {
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined || new TextEncoder().encode(serialized).byteLength > 32 * 1024) {
+      throw new Error("invalid");
+    }
+  } catch {
+    throw new AppError("VALIDATION_ERROR", `${field} 값은 32KB 이하 JSON이어야 합니다.`, 400);
+  }
 }
 
 export function validateCreateAutomation(
@@ -122,6 +148,101 @@ export function validateCreateAutomation(
     };
   });
 
+  const initialMemoryRecords = Array.isArray(input.initialMemoryRecords)
+    ? input.initialMemoryRecords
+    : undefined;
+  if (initialMemoryRecords && initialMemoryRecords.length > 50) {
+    throw new AppError("VALIDATION_ERROR", "초기 메모리 레코드는 최대 50개입니다.", 400);
+  }
+  const recordIdentities = new Set<string>();
+  const memoryRecords = initialMemoryRecords?.map((record) => {
+    const namespace = cleanText(record.namespace, "메모리 namespace", 120);
+    const recordType = cleanText(record.recordType, "메모리 recordType", 120);
+    const key = cleanOptionalText(record.key, "메모리 key", 160);
+    const label = cleanText(record.label, "메모리 label", 160);
+    if (!managementStates.has(record.managementState)) {
+      throw new AppError("VALIDATION_ERROR", "메모리 관리 상태가 올바르지 않습니다.", 400);
+    }
+    const priority = Number(record.priority);
+    if (!Number.isInteger(priority) || priority < 0 || priority > 100) {
+      throw new AppError("VALIDATION_ERROR", "우선순위는 0~100 정수여야 합니다.", 400);
+    }
+    assertJsonValue(record.value, "메모리");
+    const tags = Array.isArray(record.tags)
+      ? [...new Set(record.tags.map((tag) => cleanText(tag, "태그", 80)))]
+      : [];
+    if (tags.length > 20) throw new AppError("VALIDATION_ERROR", "태그는 최대 20개입니다.", 400);
+    if (key) {
+      const identity = `${namespace}\u0000${recordType}\u0000${key}`.toLocaleLowerCase();
+      if (recordIdentities.has(identity)) {
+        throw new AppError("VALIDATION_ERROR", "메모리 namespace, recordType, key가 중복되었습니다.", 400);
+      }
+      recordIdentities.add(identity);
+    }
+    return {
+      namespace,
+      recordType,
+      key,
+      label,
+      value: record.value,
+      managementState: record.managementState,
+      priority,
+      tags,
+    };
+  });
+
+  const domainInput = input.domain;
+  let domain: CreateAutomationInput["domain"];
+  if (domainInput) {
+    if (!["generic", "user_defined", "predefined"].includes(domainInput.kind)) {
+      throw new AppError("VALIDATION_ERROR", "도메인 제공 형태가 올바르지 않습니다.", 400);
+    }
+    if (!["schemaless", "json_schema"].includes(domainInput.memorySchemaMode)) {
+      throw new AppError("VALIDATION_ERROR", "메모리 스키마 모드가 올바르지 않습니다.", 400);
+    }
+    if (domainInput.memorySchemaMode === "json_schema" && domainInput.kind !== "predefined") {
+      if (!domainInput.memorySchema || typeof domainInput.memorySchema !== "object") {
+        throw new AppError("VALIDATION_ERROR", "JSON Schema가 필요합니다.", 400);
+      }
+      const issues = validateSchemaDefinition(domainInput.memorySchema);
+      if (issues.length) {
+        throw new AppError("VALIDATION_ERROR", issues.map((issue) => issue.message).join(" "), 400);
+      }
+    }
+    if (domainInput.reportSchema) {
+      const issues = validateSchemaDefinition(domainInput.reportSchema);
+      if (issues.length) throw new AppError("VALIDATION_ERROR", "결과 JSON Schema가 올바르지 않습니다.", 400);
+    }
+    const dataRequirements = Array.isArray(domainInput.dataRequirements)
+      ? [...new Set(domainInput.dataRequirements.map((item) => cleanText(item, "데이터 요구사항", 120)))]
+      : [];
+    if (dataRequirements.length > 20) throw new AppError("VALIDATION_ERROR", "데이터 요구사항은 최대 20개입니다.", 400);
+    if (domainInput.validationRules !== undefined && !Array.isArray(domainInput.validationRules)) {
+      throw new AppError("VALIDATION_ERROR", "검증 규칙은 배열이어야 합니다.", 400);
+    }
+    const validationRules = (domainInput.validationRules ?? []) as DeclarativeValidationRule[];
+    const ruleIssues = validateDeclarativeRuleDefinitions(validationRules);
+    if (ruleIssues.length) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        ruleIssues.map((issue) => `${issue.path}: ${issue.message}`).join(" "),
+        400,
+      );
+    }
+    domain = {
+      kind: domainInput.kind,
+      packId: cleanText(domainInput.packId, "도메인 pack", 120),
+      name: cleanText(domainInput.name, "도메인 이름", 120),
+      description: cleanOptionalText(domainInput.description, "도메인 설명", 1_000),
+      memorySchemaMode: domainInput.memorySchemaMode,
+      memorySchema: domainInput.memorySchema,
+      reportSchema: domainInput.reportSchema,
+      promptFragment: cleanOptionalText(domainInput.promptFragment, "도메인 프롬프트", 8_000),
+      dataRequirements,
+      validationRules,
+    };
+  }
+
   return {
     name: cleanText(input.name, "이름", 120),
     description: typeof input.description === "string"
@@ -145,6 +266,8 @@ export function validateCreateAutomation(
       "출력 지침",
       8_000,
     ),
+    domain,
+    initialMemoryRecords: memoryRecords,
     initialMemoryItems: memoryItems,
     activate: Boolean(input.activate),
   };

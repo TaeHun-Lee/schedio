@@ -15,7 +15,7 @@ export type RunStatus =
   | "review_required"
   | "canceled";
 
-export type RunTrigger = "scheduled" | "manual" | "retry";
+export type RunTrigger = "scheduled" | "manual" | "retry" | "event" | "webhook" | "replay" | "evaluation";
 export type ErrorStage =
   | "input"
   | "prompt"
@@ -25,13 +25,8 @@ export type ErrorStage =
   | "worker";
 export type NormalizationStatus = "strict" | "repaired" | "review_required";
 
-export type MemoryStatus =
-  | "tracking"
-  | "important"
-  | "in_progress"
-  | "blocked"
-  | "resolved"
-  | "ignored";
+/** @deprecated Use MemoryManagementState for kernel records. */
+export type MemoryStatus = MemoryManagementState;
 
 export interface Automation {
   id: string;
@@ -51,6 +46,9 @@ export interface Automation {
   status: AutomationStatus;
   promptVersion: number;
   memoryVersion: number;
+  domainPackId: string;
+  domainDefinitionVersion: number;
+  memorySchemaVersion: number;
   revision: number;
   nextRunAt: string;
   createdAt: string;
@@ -83,7 +81,8 @@ export interface MemoryItem {
   updatedAt: string;
 }
 
-export interface MemoryEvent {
+/** Legacy item shape retained only for API and import compatibility. */
+export interface LegacyMemoryEvent {
   id: string;
   automationId: string;
   memoryItemId?: string;
@@ -101,7 +100,8 @@ export interface MemoryEvent {
   createdAt: string;
 }
 
-export interface MemorySnapshot {
+/** Legacy snapshot shape retained for migration compatibility. */
+export interface LegacyMemorySnapshot {
   id: string;
   automationId: string;
   version: number;
@@ -110,8 +110,12 @@ export interface MemorySnapshot {
   createdAt: string;
 }
 
+export type MemoryEvent = KernelMemoryEvent;
+export type MemorySnapshot = KernelMemorySnapshot;
+
 export interface ResultItem {
   id: string;
+  memoryRecordId: string;
   subject: string;
   title: string;
   summary: string;
@@ -136,12 +140,21 @@ export interface SourceItem {
 
 export interface MemorySuggestion {
   id: string;
+  memoryRecordId: string;
   subject: string;
   recommendedStatus: MemoryStatus;
   rationale: string;
 }
 
+export interface ResultClaim {
+  id: string;
+  statement: string;
+  evidenceIds: string[];
+  inference: boolean;
+}
+
 export interface StructuredResult {
+  envelopeVersion: "1.0";
   headline: string;
   executiveSummary: string;
   changes: ResultItem[];
@@ -149,12 +162,14 @@ export interface StructuredResult {
   actionItems: ActionItem[];
   sources: SourceItem[];
   nextRunSuggestions: MemorySuggestion[];
+  claims: ResultClaim[];
+  domainData: JsonValue;
   detail: string;
 }
 
 export interface ExecutionInput {
   capturedAt: string;
-  source: "manual" | "scheduled" | "retry";
+  source: "manual" | "scheduled" | "retry" | "event" | "webhook" | "replay" | "evaluation";
   variables: Record<string, string>;
   previousRunSummary?: string;
 }
@@ -175,6 +190,7 @@ export interface ResultArtifact {
   structuredResult: StructuredResult;
   normalizationStatus: NormalizationStatus;
   rendererVersion: string;
+  validationSummary?: ReportValidationSummary;
   createdAt: string;
 }
 
@@ -187,6 +203,11 @@ export interface ExecutionRun {
   promptVersionId: string;
   memoryVersion: number;
   memorySnapshotId: string;
+  memorySchemaVersion: number;
+  domainDefinitionVersion: number;
+  evidenceSnapshotId?: string;
+  checkpointId?: string;
+  packRef?: DomainPackRef;
   parentRunId?: string;
   idempotencyKey: string;
   input: ExecutionInput;
@@ -274,6 +295,14 @@ export interface AutomationWorkspacePayload {
   automation: Automation;
   promptVersion: PromptVersion;
   promptVersions: PromptVersion[];
+  domainDefinition: DomainDefinitionVersion;
+  domainDefinitions: DomainDefinitionVersion[];
+  memorySchema: MemorySchemaVersion;
+  memorySchemas: MemorySchemaVersion[];
+  memoryRecords: MemoryRecord[];
+  memoryMutationProposals: MemoryMutationProposal[];
+  domainPacks: DomainPackDescriptor[];
+  /** @deprecated Compatibility projection of memoryRecords. */
   memoryItems: MemoryItem[];
   memorySnapshots: MemorySnapshot[];
   runs: ExecutionRun[];
@@ -308,6 +337,30 @@ export interface CreateAutomationInput {
   outputTemplate: OutputTemplateType;
   initialPromptInstruction: string;
   initialOutputInstruction: string;
+  domain?: {
+    kind: "generic" | "user_defined" | "predefined";
+    packId: string;
+    name: string;
+    description?: string;
+    memorySchemaMode: MemorySchemaMode;
+    memorySchema?: JsonSchema;
+    reportSchema?: JsonSchema;
+    promptFragment?: string;
+    dataRequirements?: string[];
+    evidenceRequirements?: EvidenceRequirement[];
+    validationRules?: DeclarativeValidationRule[];
+  };
+  initialMemoryRecords?: Array<{
+    namespace: string;
+    recordType: string;
+    key?: string;
+    label: string;
+    value: JsonValue;
+    managementState: MemoryManagementState;
+    priority: number;
+    tags?: string[];
+  }>;
+  /** @deprecated Compatibility input converted to generic note records. */
   initialMemoryItems: Array<{
     subject: string;
     status: MemoryStatus;
@@ -315,6 +368,35 @@ export interface CreateAutomationInput {
     note?: string;
   }>;
   activate: boolean;
+}
+
+export interface PreviewMemoryMutationInput {
+  expectedRevision: number;
+  expectedMemoryVersion: number;
+  expectedSchemaVersion: number;
+  operations: MemoryMutationOperation[];
+  source?: "user" | "result_suggestion";
+  runId?: string;
+  resultItemId?: string;
+}
+
+export interface PreviewDomainChangeInput {
+  expectedRevision: number;
+  expectedMemoryVersion: number;
+  expectedSchemaVersion: number;
+  kind: "generic" | "user_defined" | "predefined";
+  packId: string;
+  name: string;
+  description?: string;
+  memorySchemaMode: MemorySchemaMode;
+  memorySchema?: JsonSchema;
+  reportSchema?: JsonSchema;
+  promptFragment?: string;
+  dataRequirements?: string[];
+  evidenceRequirements?: EvidenceRequirement[];
+  validationRules?: DeclarativeValidationRule[];
+  migrationOperations?: MemoryMutationOperation[];
+  changeReason: string;
 }
 
 export interface AutomationPreviewInput extends CreateAutomationInput {
@@ -344,6 +426,7 @@ export interface RunArtifactPayload {
   rawOutput?: string;
   rawOutputBytes: number;
   rendererVersion: string;
+  validationSummary?: ReportValidationSummary;
   createdAt: string;
 }
 
@@ -356,3 +439,35 @@ export interface ApiErrorPayload {
     details?: unknown;
   };
 }
+import type {
+  DeclarativeValidationRule,
+  DomainDefinitionVersion,
+  DomainPackDescriptor,
+  DomainPackRef,
+  EvidenceRequirement,
+  JsonSchema,
+  JsonValue,
+  MemoryEvent as KernelMemoryEvent,
+  MemoryManagementState,
+  MemoryMutationOperation,
+  MemoryMutationProposal,
+  MemoryRecord,
+  MemorySchemaMode,
+  MemorySchemaVersion,
+  MemorySnapshot as KernelMemorySnapshot,
+} from "./domain";
+import type { ReportValidationSummary } from "./platform";
+
+export type {
+  DeclarativeValidationRule,
+  DomainDefinitionVersion,
+  DomainPackDescriptor,
+  JsonSchema,
+  JsonValue,
+  MemoryManagementState,
+  MemoryMutationOperation,
+  MemoryMutationProposal,
+  MemoryRecord,
+  MemorySchemaMode,
+  MemorySchemaVersion,
+} from "./domain";

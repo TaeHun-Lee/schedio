@@ -1,15 +1,15 @@
 import { generateMockStructuredResult } from "@/lib/mockModelGateway";
 import {
   createReviewRequiredResult,
+  createStructuredResultJsonSchema,
   parseStructuredResult,
-  structuredResultJsonSchema,
 } from "@/lib/resultSchema";
 import { getRuntimeEnv } from "@/lib/server/runtimeEnv";
 import type {
-  MemoryItem,
   ModelUsage,
   StructuredResult,
 } from "@/types/automation";
+import type { JsonSchema, MemoryRecord } from "@/types/domain";
 
 export type ModelProvider = "openai" | "simulator";
 export type ModelErrorCode =
@@ -105,8 +105,9 @@ function emptyUsage(): ModelUsage {
 
 export async function executeModel(input: {
   compiledPrompt: string;
-  memoryItems: MemoryItem[];
+  memoryRecords: MemoryRecord[];
   memoryVersion: number;
+  reportSchema?: JsonSchema;
   configuredModel: string;
   timeoutMs?: number;
 }): Promise<ModelExecutionResult> {
@@ -125,7 +126,7 @@ export async function executeModel(input: {
       );
     }
     const structuredResult = generateMockStructuredResult(
-      input.memoryItems,
+      input.memoryRecords,
       input.memoryVersion,
     );
     return {
@@ -161,7 +162,7 @@ export async function executeModel(input: {
             type: "json_schema",
             name: "schedio_structured_result",
             strict: true,
-            schema: structuredResultJsonSchema,
+            schema: createStructuredResultJsonSchema(input.reportSchema),
           },
         },
       }),
@@ -208,7 +209,7 @@ export async function executeModel(input: {
       );
     }
 
-    const normalized = parseStructuredResult(output.text);
+    const normalized = parseStructuredResult(output.text, input.reportSchema);
     const valid = Boolean(normalized.value);
     return {
       structuredResult: valid

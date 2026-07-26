@@ -1,5 +1,5 @@
 import { actorFromRequest } from "@/lib/server/auth";
-import { exportAutomationData } from "@/lib/server/dataLifecycle";
+import { createAutomationExportJob, exportAutomationData } from "@/lib/server/dataLifecycle";
 import { routeHandler } from "@/lib/server/errors";
 
 export async function GET(
@@ -20,5 +20,17 @@ export async function GET(
         "cache-control": "private, no-store",
       },
     });
+  });
+}
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  return routeHandler(request, async () => {
+    const actor = actorFromRequest(request);
+    const { id } = await context.params;
+    const job = await createAutomationExportJob(actor, id, request.headers.get("idempotency-key") ?? undefined);
+    return Response.json(job, { status: 202 });
   });
 }

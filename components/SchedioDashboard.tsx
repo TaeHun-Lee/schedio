@@ -32,6 +32,7 @@ import type {
   ScheduleStatus,
 } from "@/types/schedule";
 import { AttentionPanel } from "./AttentionPanel";
+import { ApprovalInbox } from "./ApprovalInbox";
 import { AutomationDetailPanel } from "./AutomationDetailPanel";
 import { CreateScheduleDialog } from "./CreateScheduleDialog";
 import { Header } from "./Header";
@@ -178,6 +179,7 @@ export function SchedioDashboard() {
   const [toast, setToast] = useState<Toast>();
   const toastTimer = useRef<number | undefined>(undefined);
   const selectedIdRef = useRef("");
+  const loadSequence = useRef(0);
 
   const showMessage = useCallback((
     message: string,
@@ -198,14 +200,17 @@ export function SchedioDashboard() {
     targetId?: string,
     options: { quiet?: boolean } = {},
   ) => {
+    const sequence = ++loadSequence.current;
     if (!options.quiet) setLoadState("loading");
     try {
       const payload = await schedioApi.dashboard(targetId);
+      if (sequence !== loadSequence.current) return undefined;
       setDashboard(payload);
       setSelectedId(payload.selected?.automation.id ?? payload.automations[0]?.id ?? "");
       setLoadState("ready");
       return payload;
     } catch (error) {
+      if (sequence !== loadSequence.current) return undefined;
       setLoadState(loadErrorState(error));
       if (options.quiet) {
         showMessage(
@@ -306,7 +311,10 @@ export function SchedioDashboard() {
             ? nextWorkspace.automation
             : automation
         )),
-        attentionItems: nextWorkspace.attentionItems,
+        attentionItems: [
+          ...current.attentionItems.filter((item) => item.automationId !== nextWorkspace.automation.id),
+          ...nextWorkspace.attentionItems,
+        ],
       };
     });
   }
@@ -362,6 +370,7 @@ export function SchedioDashboard() {
         onCreateSchedule={() => setIsCreateOpen(true)}
         viewerName={dashboard?.viewer.displayName}
         attentionCount={openAttentionCount}
+        onAttentionClick={() => document.getElementById("attention-inbox")?.scrollIntoView({ behavior: "smooth", block: "start" })}
       />
 
       <main className="dashboard-main">
@@ -410,6 +419,7 @@ export function SchedioDashboard() {
 
               {workspace && selectedSchedule ? (
                 <AutomationDetailPanel
+                  key={workspace.automation.id}
                   workspace={workspace}
                   schedule={selectedSchedule}
                   onWorkspaceChange={updateWorkspace}
@@ -456,11 +466,17 @@ export function SchedioDashboard() {
               />
             </details>
 
-            <AttentionPanel
-              items={dashboard?.attentionItems ?? []}
-              busyId={attentionBusyId}
-              onSelectSchedule={(id) => void selectAutomation(id)}
-              onAction={handleAttentionAction}
+            <div id="attention-inbox">
+              <AttentionPanel
+                items={dashboard?.attentionItems ?? []}
+                busyId={attentionBusyId}
+                onSelectSchedule={(id) => void selectAutomation(id)}
+                onAction={handleAttentionAction}
+              />
+            </div>
+            <ApprovalInbox
+              onChanged={async (automationId) => { await loadDashboard(automationId, { quiet: true }); }}
+              onMessage={showMessage}
             />
           </>
         )}

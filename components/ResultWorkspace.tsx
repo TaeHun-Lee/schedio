@@ -210,7 +210,7 @@ function MemoryContext({
                 <div>
                   <strong>Memory v{snapshot.version}</strong>
                   <span>
-                    {snapshot.items.filter((item) => item.status !== "ignored").length}개 활성 항목
+                    {snapshot.records.filter((record) => record.managementState !== "ignored").length}개 활성 레코드
                     · {snapshot.createdAt.slice(0, 10)}
                   </span>
                 </div>
@@ -423,6 +423,15 @@ export function ResultWorkspace({
               <p>{result.executiveSummary}</p>
             </header>
 
+            {resultRun?.artifact?.validationSummary ? (
+              <section className="result-validation" aria-label="결과 신뢰성 검증">
+                <div><strong>{resultRun.artifact.validationSummary.schemaValid ? "Schema 통과" : "Schema 검토 필요"}</strong><span>Validator {resultRun.artifact.validationSummary.validatorVersion}</span></div>
+                <div><strong>인용 커버리지 {Math.round(resultRun.artifact.validationSummary.citationCoverage * 100)}%</strong><span>{resultRun.artifact.validationSummary.citedClaimCount}/{resultRun.artifact.validationSummary.claimCount} claims</span></div>
+                <div><strong>누락 근거 {resultRun.artifact.validationSummary.missingEvidenceIds.length}개</strong><span>오래된 근거 {resultRun.artifact.validationSummary.staleEvidenceIds.length}개</span></div>
+                {resultRun.artifact.validationSummary.warnings.length ? <ul>{resultRun.artifact.validationSummary.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul> : null}
+              </section>
+            ) : null}
+
             <section className="result-section" aria-labelledby="changes-title">
               <div className="result-section-title">
                 <RotateCcw size={17} aria-hidden="true" />
@@ -487,9 +496,12 @@ export function ResultWorkspace({
                 <div className="memory-suggestion-list">
                   {result.nextRunSuggestions.map((suggestion) => {
                     const sourceItem = [...result.changes, ...result.findings]
-                      .find((item) => item.subject === suggestion.subject);
+                      .find((item) => item.memoryRecordId === suggestion.memoryRecordId)
+                      ?? [...result.changes, ...result.findings]
+                        .find((item) => item.subject === suggestion.subject);
                     const proposalItem: ResultItem = sourceItem ?? {
                       id: suggestion.id,
+                      memoryRecordId: suggestion.memoryRecordId,
                       subject: suggestion.subject,
                       title: suggestion.subject,
                       summary: suggestion.rationale,

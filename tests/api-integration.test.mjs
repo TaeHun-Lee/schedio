@@ -102,7 +102,6 @@ async function request(pathname, init = {}, headers = ownerHeaders) {
       signal: init.signal ?? AbortSignal.timeout(15_000),
       headers: {
         accept: "application/json",
-        connection: "close",
         ...(init.body ? { "content-type": "application/json" } : {}),
         ...headers,
         ...init.headers,
@@ -115,7 +114,15 @@ async function request(pathname, init = {}, headers = ownerHeaders) {
     );
   }
   const text = await response.text();
-  const body = text ? JSON.parse(text) : undefined;
+  let body;
+  try {
+    body = text ? JSON.parse(text) : undefined;
+  } catch (error) {
+    throw new Error(
+      `Request ${pathname} returned non-JSON HTTP ${response.status}: ${text.slice(0, 500)}\n${serverOutput.slice(-4_000)}`,
+      { cause: error },
+    );
+  }
   return { response, body };
 }
 
@@ -175,6 +182,10 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.equal(workspace.promptVersions.length, 1);
   assert.equal(workspace.memorySnapshots.length, 1);
   assert.equal(workspace.memoryItems.length, 1);
+  assert.equal(workspace.memoryRecords.length, 1);
+  assert.equal(workspace.memoryRecords[0].recordType, "note");
+  assert.equal(workspace.domainDefinition.kind, "generic");
+  assert.equal(workspace.memorySchema.mode, "schemaless");
 
   const invalidUpdate = await request(`/api/automations/${automationId}`, {
     method: "PATCH",
@@ -254,8 +265,126 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   workspace = memoryUpdated.body;
   assert.equal(workspace.automation.memoryVersion, 2);
   assert.equal(workspace.memoryEvents[0].actorId, ownerEmail);
-  assert.equal(workspace.memoryEvents[0].before.status, "tracking");
-  assert.equal(workspace.memoryEvents[0].after.status, "important");
+  assert.equal(workspace.memoryEvents[0].before.managementState, "tracking");
+  assert.equal(workspace.memoryEvents[0].after.managementState, "important");
+
+  const mutationPreview = await request(
+    `/api/automations/${automationId}/memory-mutations/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        expectedRevision: workspace.automation.revision,
+        expectedMemoryVersion: workspace.automation.memoryVersion,
+        expectedSchemaVersion: workspace.automation.memorySchemaVersion,
+        operations: [{
+          operation: "create",
+          namespace: "research",
+          recordType: "reference",
+          key: "source-1",
+          label: "검토할 참고 자료",
+          value: { question: "후속 변화가 있는가?" },
+          managementState: "tracking",
+          priority: 55,
+        }],
+      }),
+    },
+  );
+  assert.equal(mutationPreview.response.status, 201);
+  assert.equal(mutationPreview.body.status, "pending");
+  const beforeApproval = await request(`/api/automations/${automationId}`);
+  assert.equal(beforeApproval.body.automation.memoryVersion, 2);
+  assert.equal(beforeApproval.body.memoryRecords.length, 1);
+
+  const mutationApproved = await request(
+    `/api/automations/${automationId}/memory-mutations/${mutationPreview.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(mutationApproved.response.status, 200);
+  assert.equal(mutationApproved.body.status, "approved");
+  workspace = (await request(`/api/automations/${automationId}`)).body;
+  assert.equal(workspace.automation.memoryVersion, 3);
+  assert.equal(workspace.memoryRecords.length, 2);
+
+  const rejectedPreview = await request(
+    `/api/automations/${automationId}/memory-mutations/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        expectedRevision: workspace.automation.revision,
+        expectedMemoryVersion: workspace.automation.memoryVersion,
+        expectedSchemaVersion: workspace.automation.memorySchemaVersion,
+        operations: [{
+          operation: "patch",
+          recordId: workspace.memoryRecords[1].id,
+          patch: [{ op: "replace", path: "/priority", value: 10 }],
+        }],
+      }),
+    },
+  );
+  const rejected = await request(
+    `/api/automations/${automationId}/memory-mutations/${rejectedPreview.body.id}/reject`,
+    { method: "POST" },
+  );
+  assert.equal(rejected.response.status, 200);
+  assert.equal(rejected.body.status, "rejected");
+  workspace = (await request(`/api/automations/${automationId}`)).body;
+  assert.equal(workspace.automation.memoryVersion, 3);
+
+  const broadRecordSchema = {
+    type: "object",
+    required: ["namespace", "recordType", "label", "value"],
+    properties: {
+      namespace: { type: "string", minLength: 1 },
+      recordType: { type: "string", minLength: 1 },
+      key: { type: "string" },
+      label: { type: "string", minLength: 1 },
+      value: {},
+    },
+    additionalProperties: false,
+  };
+  const domainPreview = await request(
+    `/api/automations/${automationId}/domain`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        expectedRevision: workspace.automation.revision,
+        expectedMemoryVersion: workspace.automation.memoryVersion,
+        expectedSchemaVersion: workspace.automation.memorySchemaVersion,
+        kind: "user_defined",
+        packId: "generic",
+        name: "사용자 정의 관찰 도메인",
+        description: "임의 레코드를 선언형 계약으로 검증합니다.",
+        memorySchemaMode: "json_schema",
+        memorySchema: broadRecordSchema,
+        promptFragment: "관찰 값과 관리 우선순위를 분리하세요.",
+        dataRequirements: ["user_input"],
+        validationRules: [{
+          id: "record-value-required",
+          description: "모든 레코드에는 도메인 값이 있어야 합니다.",
+          severity: "error",
+          jsonPointer: "/value",
+          operator: "required",
+        }],
+        migrationOperations: [],
+        changeReason: "자유형 메모리에 명시적 계약 추가",
+      }),
+    },
+  );
+  assert.equal(domainPreview.response.status, 201);
+  assert.equal(domainPreview.body.proposalType, "schema_migration");
+  const domainApproved = await request(
+    `/api/automations/${automationId}/memory-mutations/${domainPreview.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(domainApproved.response.status, 200);
+  assert.equal(domainApproved.body.status, "approved");
+  workspace = (await request(`/api/automations/${automationId}`)).body;
+  assert.equal(workspace.automation.domainDefinitionVersion, 2);
+  assert.equal(workspace.automation.memorySchemaVersion, 2);
+  assert.equal(workspace.automation.memoryVersion, 4);
+  assert.equal(workspace.domainDefinitions.length, 2);
+  assert.equal(workspace.memorySchemas.length, 2);
+  assert.equal(workspace.domainDefinition.validationRules[0].id, "record-value-required");
 
   const runResult = await request(`/api/automations/${automationId}/runs`, {
     method: "POST",
@@ -266,25 +395,357 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.equal(successfulRun.status, "succeeded");
   assert.equal(successfulRun.provider, "simulator");
   assert.equal(successfulRun.promptVersion, 2);
-  assert.equal(successfulRun.memoryVersion, 2);
+  assert.equal(successfulRun.memoryVersion, 4);
+  assert.equal(successfulRun.memorySchemaVersion, 2);
+  assert.equal(successfulRun.domainDefinitionVersion, 2);
+  assert.ok(successfulRun.evidenceSnapshotId);
   assert.equal(successfulRun.artifact.normalizationStatus, "strict");
   assert.equal(successfulRun.input.variables.region, "KR");
-  assert.match(successfulRun.artifact.structuredResult.headline, /우선 분석/);
+  assert.match(successfulRun.artifact.structuredResult.headline, /우선순위/);
 
   const artifact = await request(`/api/runs/${successfulRun.id}/artifact`);
   assert.equal(artifact.response.status, 200);
   assert.equal(artifact.body.normalizationStatus, "strict");
   assert.match(artifact.body.rawOutput, /기업용 AI 에이전트/);
+  assert.equal(artifact.body.structuredResult.envelopeVersion, "1.0");
+  assert.equal(artifact.body.validationSummary.schemaValid, true);
+  assert.ok(successfulRun.checkpointId);
+  assert.equal(successfulRun.packRef.id, "generic");
+
+  const initialTriggers = await request(`/api/automations/${automationId}/triggers`);
+  assert.equal(initialTriggers.response.status, 200);
+  const scheduleTrigger = initialTriggers.body.items.find((trigger) => trigger.triggerType === "schedule");
+  assert.ok(scheduleTrigger);
+  const schedulePolicyChanged = await request(`/api/automations/${automationId}/triggers`, {
+    method: "PATCH",
+    body: JSON.stringify({ triggerId: scheduleTrigger.id, missedRunPolicy: "skip" }),
+  });
+  assert.equal(schedulePolicyChanged.body.missedRunPolicy, "skip");
+  await request(`/api/automations/${automationId}/triggers`, {
+    method: "PATCH",
+    body: JSON.stringify({ triggerId: scheduleTrigger.id, missedRunPolicy: "run_once" }),
+  });
+
+  const webhookSecret = "integration-webhook-secret-2026";
+  const webhookTrigger = await request(`/api/automations/${automationId}/triggers`, {
+    method: "POST",
+    body: JSON.stringify({
+      triggerType: "webhook",
+      name: "Signed integration hook",
+      missedRunPolicy: "run_once",
+      webhookSecret,
+    }),
+  });
+  assert.equal(webhookTrigger.response.status, 201);
+  assert.equal(webhookTrigger.body.config.webhookSecretDigest.length, 64);
+  assert.doesNotMatch(JSON.stringify(webhookTrigger.body), new RegExp(webhookSecret));
+  const webhookRun = await request(`/api/hooks/${webhookTrigger.body.id}`, {
+    method: "POST",
+    headers: {
+      "x-schedio-webhook-secret": webhookSecret,
+      "idempotency-key": "webhook-integration-1",
+    },
+    body: JSON.stringify({ variables: { source: "signed-hook" } }),
+  }, {});
+  assert.equal(webhookRun.response.status, 202);
+  assert.equal(webhookRun.body.status, "queued");
+  const duplicateWebhookRun = await request(`/api/hooks/${webhookTrigger.body.id}`, {
+    method: "POST",
+    headers: {
+      "x-schedio-webhook-secret": webhookSecret,
+      "idempotency-key": "webhook-integration-1",
+    },
+    body: JSON.stringify({ variables: { source: "signed-hook" } }),
+  }, {});
+  assert.equal(
+    duplicateWebhookRun.body.id,
+    webhookRun.body.id,
+    `duplicate webhook response: ${duplicateWebhookRun.response.status} ${JSON.stringify(duplicateWebhookRun.body)}\n${serverOutput.slice(-4_000)}`,
+  );
+  const consumedWebhook = await request("/internal/executions/consume", { method: "POST" });
+  assert.equal(consumedWebhook.response.status, 200);
+  const completedWebhookRun = await request(`/api/runs/${webhookRun.body.id}`);
+  assert.equal(completedWebhookRun.body.status, "succeeded");
+  const eventTrigger = await request(`/api/automations/${automationId}/triggers`, {
+    method: "POST",
+    body: JSON.stringify({
+      triggerType: "event",
+      name: "Internal integration event",
+      missedRunPolicy: "catch_up",
+      eventName: "integration.report.requested",
+    }),
+  });
+  assert.equal(eventTrigger.response.status, 201);
+
+  const inAppDelivery = await request(`/api/automations/${automationId}/deliveries`, {
+    method: "POST",
+    body: JSON.stringify({ channel: "in_app", name: "Workspace feed" }),
+  });
+  assert.equal(inAppDelivery.response.status, 201);
+  const deliveredRun = await request(`/api/automations/${automationId}/runs`, {
+    method: "POST",
+    headers: { "idempotency-key": "delivery-integration-1" },
+    body: JSON.stringify({ variables: { delivery: "verify" } }),
+  });
+  assert.equal(deliveredRun.body.status, "succeeded");
+  const deliveryState = await request(`/api/automations/${automationId}/deliveries`);
+  assert.ok(deliveryState.body.attempts.some((attempt) => (
+    attempt.runId === deliveredRun.body.id && attempt.status === "succeeded"
+  )));
+
+  const replay = await request(`/api/runs/${successfulRun.id}/replay`, {
+    method: "POST",
+    body: JSON.stringify({
+      mode: "same_evidence",
+      name: "Integration replay",
+      variableOverrides: { region: "US" },
+    }),
+  });
+  assert.equal(replay.response.status, 201);
+  assert.equal(replay.body.run.parentRunId, successfulRun.id);
+  assert.equal(replay.body.run.input.variables.region, "US");
+  assert.equal(replay.body.comparison.sourceRunId, successfulRun.id);
+
+  const suite = await request(`/api/automations/${automationId}/evaluations`, {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Integration golden",
+      fixtures: [{
+        id: "baseline",
+        name: "Baseline",
+        variables: { region: "KR" },
+        expected: { schemaMustPass: true, minimumCitationCoverage: 0 },
+      }],
+    }),
+  });
+  assert.equal(suite.response.status, 201);
+  const evaluation = await request(`/api/evaluation-suites/${suite.body.id}/run`, { method: "POST" });
+  assert.equal(evaluation.response.status, 201);
+  assert.equal(evaluation.body.status, "completed");
+  assert.equal(evaluation.body.regressionCount, 0);
+  assert.equal(evaluation.body.comparison.baselineEvaluationRunId, null);
+  assert.equal(evaluation.body.comparison.currentMetrics.schemaSuccessRate, 1);
+  const suiteV2 = await request(`/api/automations/${automationId}/evaluations`, {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Integration golden",
+      fixtures: [{
+        id: "baseline",
+        name: "Baseline",
+        variables: { region: "US" },
+        expected: { schemaMustPass: true, minimumCitationCoverage: 0 },
+      }],
+    }),
+  });
+  assert.equal(suiteV2.body.version, 2);
+  const evaluationV2 = await request(`/api/evaluation-suites/${suiteV2.body.id}/run`, { method: "POST" });
+  assert.equal(evaluationV2.body.comparison.baselineEvaluationRunId, evaluation.body.id);
+  assert.equal(evaluationV2.body.comparison.configurationChanged.model, false);
+
+  const staleProposal = await request(`/api/automations/${automationId}/memory-mutations/preview`, {
+    method: "POST",
+    body: JSON.stringify({
+      expectedRevision: workspace.automation.revision,
+      expectedMemoryVersion: workspace.automation.memoryVersion,
+      expectedSchemaVersion: workspace.automation.memorySchemaVersion,
+      operations: [{
+        operation: "patch",
+        recordId: workspace.memoryRecords[0].id,
+        patch: [{ op: "add", path: "/managementNote", value: "stale proposal" }],
+      }],
+    }),
+  });
+  const winningProposal = await request(`/api/automations/${automationId}/memory-mutations/preview`, {
+    method: "POST",
+    body: JSON.stringify({
+      expectedRevision: workspace.automation.revision,
+      expectedMemoryVersion: workspace.automation.memoryVersion,
+      expectedSchemaVersion: workspace.automation.memorySchemaVersion,
+      operations: [{
+        operation: "patch",
+        recordId: workspace.memoryRecords[0].id,
+        patch: [{ op: "replace", path: "/priority", value: 77 }],
+      }],
+    }),
+  });
+  const winningApproval = await request(
+    `/api/automations/${automationId}/memory-mutations/${winningProposal.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(winningApproval.response.status, 200);
+  const staleApproval = await request(
+    `/api/automations/${automationId}/memory-mutations/${staleProposal.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(staleApproval.response.status, 409);
+  const approvalInbox = await request("/api/approvals");
+  assert.ok(approvalInbox.body.items.some((item) => (
+    item.proposal.id === staleProposal.body.id && item.proposal.status === "conflicted"
+  )));
+  const rebased = await request(
+    `/api/automations/${automationId}/memory-mutations/${staleProposal.body.id}/rebase`,
+    { method: "POST" },
+  );
+  assert.equal(rebased.response.status, 201);
+  assert.equal(rebased.body.status, "pending");
+  const superseded = await request(
+    `/api/automations/${automationId}/memory-mutations/${rebased.body.id}/supersede`,
+    { method: "POST" },
+  );
+  assert.equal(superseded.body.status, "superseded");
+  workspace = (await request(`/api/automations/${automationId}`)).body;
+  const beforeRestoreMemoryVersion = workspace.automation.memoryVersion;
+
+  const restorePreview = await request(
+    `/api/automations/${automationId}/memory/restore/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        version: 2,
+        expectedRevision: workspace.automation.revision,
+        expectedMemoryVersion: workspace.automation.memoryVersion,
+        expectedSchemaVersion: workspace.automation.memorySchemaVersion,
+      }),
+    },
+  );
+  assert.equal(restorePreview.response.status, 201);
+  assert.equal(restorePreview.body.status, "pending");
+  assert.equal(restorePreview.body.preview.before.length, 2);
+  assert.equal(restorePreview.body.preview.after.length, 1);
+  const restoreApproved = await request(
+    `/api/automations/${automationId}/memory-mutations/${restorePreview.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(restoreApproved.response.status, 200);
+  workspace = (await request(`/api/automations/${automationId}`)).body;
+  assert.equal(workspace.automation.memoryVersion, beforeRestoreMemoryVersion + 1);
+  assert.equal(workspace.automation.domainDefinitionVersion, 3);
+  assert.equal(workspace.automation.memorySchemaVersion, 3);
+  assert.equal(workspace.memoryRecords.length, 1);
+  assert.equal(workspace.memorySnapshots.find((item) => item.version === 4).records.length, 2);
+  assert.equal(workspace.memorySnapshots.find((item) => item.version === workspace.automation.memoryVersion).records.length, 1);
 
   const metrics = await request("/api/operations/metrics");
   assert.equal(metrics.response.status, 200);
   assert.ok(metrics.body.totalRuns >= 1);
   assert.ok(metrics.body.estimatedCostMicros >= 0);
 
+  const exportJob = await request(`/api/automations/${automationId}/export`, {
+    method: "POST",
+    headers: { "idempotency-key": "integration-export-1" },
+  });
+  assert.equal(exportJob.response.status, 202);
+  assert.equal(exportJob.body.status, "pending");
+  const processedDataJobs = await request("/internal/data-lifecycle/process", { method: "POST" });
+  assert.equal(processedDataJobs.response.status, 200);
+  assert.ok(processedDataJobs.body.succeeded >= 1);
+  const completedExportJob = await request(`/api/exports/${exportJob.body.id}`);
+  assert.equal(completedExportJob.body.status, "succeeded");
+  assert.match(completedExportJob.body.contentHash, /^[a-f0-9]{64}$/);
+  const downloadedExport = await request(`/api/exports/${exportJob.body.id}/download`);
+  assert.equal(downloadedExport.body.schemaVersion, 3);
+
   const exportResult = await request(`/api/automations/${automationId}/export`);
   assert.equal(exportResult.response.status, 200);
   assert.equal(exportResult.body.automation.id, automationId);
+  assert.equal(exportResult.body.schemaVersion, 3);
+  assert.equal(exportResult.body.memoryRecords.length, 1);
+  assert.equal(exportResult.body.domainDefinitionVersions.length, 3);
+  assert.equal(exportResult.body.memorySchemaVersions.length, 3);
+  assert.ok(exportResult.body.evidenceSnapshots.length >= 5);
+  assert.ok(exportResult.body.executionCheckpoints.length >= 5);
+  assert.ok(exportResult.body.automationTriggers.length >= 3);
+  assert.ok(exportResult.body.replayScenarios.length >= 1);
+  assert.ok(exportResult.body.deliveryAttempts.length >= 1);
+  assert.ok(exportResult.body.evaluationRuns.length >= 1);
   assert.ok(exportResult.body.resultArtifacts[0].rawOutput);
+
+  const portfolioDraft = {
+    ...draft,
+    name: `Portfolio Pack ${Date.now()}`,
+    description: "사전 정의 pack 세로 흐름 검증",
+    initialPromptInstruction: "보유 상태와 거래 사실을 바탕으로 다음 행동을 정리하세요.",
+    domain: {
+      kind: "predefined",
+      packId: "portfolio-tracker",
+      name: "포트폴리오 추적",
+      memorySchemaMode: "json_schema",
+      dataRequirements: ["portfolio_state", "market_context"],
+    },
+    initialMemoryItems: [],
+    initialMemoryRecords: [{
+      namespace: "my-assets",
+      recordType: "transaction",
+      key: "order-1",
+      label: "초기 매수",
+      value: { symbol: "EXAMPLE", side: "buy", quantity: 3, price: 101.5 },
+      managementState: "important",
+      priority: 90,
+      tags: ["verified"],
+    }],
+  };
+  const portfolioCreated = await request("/api/automations", {
+    method: "POST",
+    body: JSON.stringify(portfolioDraft),
+  });
+  assert.equal(portfolioCreated.response.status, 201);
+  let portfolioWorkspace = portfolioCreated.body;
+  const portfolioId = portfolioWorkspace.automation.id;
+  assert.equal(portfolioWorkspace.domainDefinition.kind, "predefined");
+  assert.equal(portfolioWorkspace.domainDefinition.packId, "portfolio-tracker");
+  assert.equal(portfolioWorkspace.memoryRecords[0].recordType, "transaction");
+  const portfolioRun = await request(`/api/automations/${portfolioId}/runs`, {
+    method: "POST",
+    body: JSON.stringify({ variables: { market_context: "neutral" } }),
+  });
+  assert.equal(portfolioRun.response.status, 201);
+  assert.equal(portfolioRun.body.status, "succeeded");
+  assert.match(portfolioRun.body.compiledPrompt, /포트폴리오 추적 pack/);
+  const portfolioExport = await request(`/api/automations/${portfolioId}/export`);
+  assert.ok(portfolioExport.body.evidenceSnapshots[0].itemsJson.length >= 1);
+
+  const clonedDomain = await request(`/api/automations/${portfolioId}/domain`, {
+    method: "POST",
+    body: JSON.stringify({
+      expectedRevision: portfolioWorkspace.automation.revision,
+      expectedMemoryVersion: portfolioWorkspace.automation.memoryVersion,
+      expectedSchemaVersion: portfolioWorkspace.automation.memorySchemaVersion,
+      kind: "user_defined",
+      packId: "generic",
+      name: "내 포트폴리오 규칙",
+      description: "사전 정의 pack 계약을 복제한 선언형 도메인",
+      memorySchemaMode: "json_schema",
+      memorySchema: portfolioWorkspace.memorySchema.schema,
+      reportSchema: portfolioWorkspace.domainDefinition.reportSchema,
+      promptFragment: "거래 사실과 사용자의 판단을 구분하세요.",
+      dataRequirements: portfolioWorkspace.domainDefinition.dataRequirements,
+      validationRules: [],
+      migrationOperations: [],
+      changeReason: "사전 정의 pack을 사용자 정의형으로 복제",
+    }),
+  });
+  assert.equal(clonedDomain.response.status, 201);
+  const cloneApproved = await request(
+    `/api/automations/${portfolioId}/memory-mutations/${clonedDomain.body.id}/approve`,
+    { method: "POST" },
+  );
+  assert.equal(cloneApproved.response.status, 200);
+  portfolioWorkspace = (await request(`/api/automations/${portfolioId}`)).body;
+  assert.equal(portfolioWorkspace.domainDefinition.kind, "user_defined");
+  assert.equal(portfolioWorkspace.domainDefinition.packId, "generic");
+  // Cloning a domain definition without changing the memory schema versions
+  // only the domain contract; it must not manufacture a duplicate schema.
+  assert.equal(portfolioWorkspace.memorySchemas.length, 1);
+  assert.equal(portfolioWorkspace.domainDefinition.version, 2);
+
+  // Miniflare closes the local connection after this terminal 401 response;
+  // keep the negative signature check as the final request in this session.
+  const badWebhook = await request(`/api/hooks/${webhookTrigger.body.id}`, {
+    method: "POST",
+    headers: { "x-schedio-webhook-secret": "incorrect-secret-value" },
+    body: JSON.stringify({ variables: { source: "bad" } }),
+  });
+  assert.equal(badWebhook.response.status, 401);
 
   await stopServer();
 
@@ -323,13 +784,28 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   ]);
   const backupSql = await readFile(backupPath, "utf8");
   const dependencyOrder = [
+    "data_lifecycle_jobs",
     "automations",
     "prompt_versions",
+    "memory_schema_versions",
+    "domain_definition_versions",
     "memory_items",
+    "memory_records",
+    "memory_mutation_proposals",
     "memory_snapshots",
+    "automation_triggers",
+    "run_intents",
     "execution_runs",
+    "execution_checkpoints",
+    "evidence_snapshots",
     "result_artifacts",
+    "replay_scenarios",
+    "delivery_targets",
+    "delivery_attempts",
+    "evaluation_suites",
+    "evaluation_runs",
     "memory_events",
+    "memory_record_events",
     "user_updates",
     "attention_items",
     "operation_events",
@@ -358,13 +834,28 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     restoreConfig,
     "--command",
     `PRAGMA foreign_keys=OFF;
+     DROP TABLE IF EXISTS data_lifecycle_jobs;
+     DROP TABLE IF EXISTS evaluation_runs;
+     DROP TABLE IF EXISTS evaluation_suites;
+     DROP TABLE IF EXISTS delivery_attempts;
+     DROP TABLE IF EXISTS delivery_targets;
+     DROP TABLE IF EXISTS replay_scenarios;
+     DROP TABLE IF EXISTS execution_checkpoints;
+     DROP TABLE IF EXISTS run_intents;
+     DROP TABLE IF EXISTS automation_triggers;
      DROP TABLE IF EXISTS user_updates;
      DROP TABLE IF EXISTS attention_items;
      DROP TABLE IF EXISTS result_artifacts;
+     DROP TABLE IF EXISTS evidence_snapshots;
      DROP TABLE IF EXISTS execution_runs;
+     DROP TABLE IF EXISTS memory_record_events;
+     DROP TABLE IF EXISTS memory_mutation_proposals;
+     DROP TABLE IF EXISTS memory_records;
      DROP TABLE IF EXISTS memory_events;
      DROP TABLE IF EXISTS memory_snapshots;
      DROP TABLE IF EXISTS memory_items;
+     DROP TABLE IF EXISTS domain_definition_versions;
+     DROP TABLE IF EXISTS memory_schema_versions;
      DROP TABLE IF EXISTS prompt_versions;
      DROP TABLE IF EXISTS operation_events;
      DROP TABLE IF EXISTS automations;
@@ -387,13 +878,28 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     "--config",
     restoreConfig,
     "--command",
-    `DELETE FROM user_updates;
+    `DELETE FROM data_lifecycle_jobs;
+     DELETE FROM evaluation_runs;
+     DELETE FROM evaluation_suites;
+     DELETE FROM delivery_attempts;
+     DELETE FROM delivery_targets;
+     DELETE FROM replay_scenarios;
+     DELETE FROM execution_checkpoints;
+     DELETE FROM run_intents;
+     DELETE FROM automation_triggers;
+     DELETE FROM user_updates;
      DELETE FROM attention_items;
      DELETE FROM result_artifacts;
+     DELETE FROM evidence_snapshots;
      DELETE FROM execution_runs;
+     DELETE FROM memory_record_events;
+     DELETE FROM memory_mutation_proposals;
+     DELETE FROM memory_records;
      DELETE FROM memory_events;
      DELETE FROM memory_snapshots;
      DELETE FROM memory_items;
+     DELETE FROM domain_definition_versions;
+     DELETE FROM memory_schema_versions;
      DELETE FROM prompt_versions;
      DELETE FROM operation_events;
      DELETE FROM automations;`,
@@ -528,7 +1034,11 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       confirmationName: workspace.automation.name,
     }),
   });
-  assert.equal(deleted.response.status, 204);
+  assert.equal(
+    deleted.response.status,
+    204,
+    `delete failed: ${JSON.stringify(deleted.body)}\n${serverOutput.slice(-4_000)}`,
+  );
   const missing = await request(`/api/automations/${automationId}`);
   assert.equal(missing.response.status, 404);
 });

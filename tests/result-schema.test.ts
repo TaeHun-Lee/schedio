@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createReviewRequiredResult,
+  createStructuredResultJsonSchema,
   isStructuredResult,
   parseStructuredResult,
   structuredResultJsonSchema,
@@ -17,6 +18,10 @@ test("strict 결과는 그대로 승인하고 추가 필드와 빈 필드를 거
   assert.equal(isStructuredResult({
     ...structuredResultFixture,
     headline: " ",
+  }), false);
+  assert.equal(isStructuredResult({
+    ...structuredResultFixture,
+    sources: [{ ...structuredResultFixture.sources[0], url: "javascript:alert(1)" }],
   }), false);
 });
 
@@ -51,4 +56,38 @@ test("OpenAI JSON Schema는 루트와 중첩 항목에서 strict다", () => {
   assert.ok(
     structuredResultJsonSchema.properties.sources.items.required.includes("url"),
   );
+  assert.ok(structuredResultJsonSchema.required.includes("domainData"));
+});
+
+test("domain report schema is composed into domainData and validates only that field", () => {
+  const reportSchema = {
+    type: "object" as const,
+    required: ["score"],
+    properties: { score: { type: "number" as const, minimum: 0 } },
+    additionalProperties: false,
+  };
+  const composed = createStructuredResultJsonSchema(reportSchema);
+  assert.deepEqual(composed.properties.domainData, reportSchema);
+
+  const valid = parseStructuredResult(JSON.stringify({
+    ...structuredResultFixture,
+    domainData: { score: 3 },
+  }), reportSchema);
+  const invalid = parseStructuredResult(JSON.stringify({
+    ...structuredResultFixture,
+    domainData: { score: -1 },
+  }), reportSchema);
+  assert.equal(valid.normalizationStatus, "strict");
+  assert.equal(invalid.normalizationStatus, "review_required");
+});
+
+test("legacy results are upgraded into the stable envelope", () => {
+  const legacy = structuredClone(structuredResultFixture) as unknown as Record<string, unknown>;
+  delete legacy.envelopeVersion;
+  delete legacy.claims;
+  delete legacy.domainData;
+  const parsed = parseStructuredResult(JSON.stringify(legacy));
+  assert.equal(parsed.value?.envelopeVersion, "1.0");
+  assert.deepEqual(parsed.value?.claims, []);
+  assert.equal(parsed.value?.domainData, null);
 });

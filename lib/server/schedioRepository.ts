@@ -11,9 +11,6 @@ import {
   attentionItems,
   automations,
   executionRuns,
-  memoryEvents,
-  memoryItems,
-  memorySnapshots,
   operationEvents,
   promptVersions,
   resultArtifacts,
@@ -26,6 +23,14 @@ import {
 } from "@/lib/schedule";
 import type { RequestActor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
+import {
+  applyLegacyMemoryChange,
+  approveMemoryMutation,
+  draftInitialMemoryKernel,
+  initialMemoryKernelStatements,
+  loadMemoryKernel,
+  previewMemoryRestore,
+} from "@/lib/server/memoryKernelRepository";
 import type {
   AttentionItem,
   Automation,
@@ -35,9 +40,6 @@ import type {
   CreateAutomationInput,
   DashboardPayload,
   ExecutionRun,
-  MemoryEvent,
-  MemoryItem,
-  MemorySnapshot,
   MemoryStatus,
   PromptVersion,
   UserUpdate,
@@ -67,6 +69,9 @@ export function mapAutomation(row: typeof automations.$inferSelect): Automation 
     status: row.status,
     promptVersion: row.promptVersion,
     memoryVersion: row.memoryVersion,
+    domainPackId: row.domainPackId,
+    domainDefinitionVersion: row.domainDefinitionVersion,
+    memorySchemaVersion: row.memorySchemaVersion,
     revision: row.revision,
     nextRunAt: row.nextRunAt,
     createdAt: row.createdAt,
@@ -87,52 +92,6 @@ export function mapPromptVersion(
     previousVersionId: row.previousVersionId ?? undefined,
     createdBy: row.createdBy,
     createdById: row.createdById,
-    createdAt: row.createdAt,
-  };
-}
-
-export function mapMemoryItem(
-  row: typeof memoryItems.$inferSelect,
-): MemoryItem {
-  return {
-    id: row.id,
-    automationId: row.automationId,
-    subject: row.subject,
-    status: row.status,
-    note: row.note ?? undefined,
-    priority: row.priority,
-    sourceRunId: row.sourceRunId ?? undefined,
-    updatedBy: row.updatedBy,
-    updatedById: row.updatedById,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function mapMemorySnapshot(
-  row: typeof memorySnapshots.$inferSelect,
-): MemorySnapshot {
-  return {
-    id: row.id,
-    automationId: row.automationId,
-    version: row.version,
-    items: row.itemsJson,
-    createdById: row.createdById,
-    createdAt: row.createdAt,
-  };
-}
-
-function mapMemoryEvent(
-  row: typeof memoryEvents.$inferSelect,
-): MemoryEvent {
-  return {
-    id: row.id,
-    automationId: row.automationId,
-    memoryItemId: row.memoryItemId ?? undefined,
-    eventType: row.eventType,
-    before: row.beforeJson ?? undefined,
-    after: row.afterJson,
-    source: row.source,
-    actorId: row.actorId,
     createdAt: row.createdAt,
   };
 }
@@ -172,6 +131,16 @@ export function mapRun(
     promptVersionId: row.promptVersionId,
     memoryVersion: row.memoryVersion,
     memorySnapshotId: row.memorySnapshotId,
+    memorySchemaVersion: row.memorySchemaVersion,
+    domainDefinitionVersion: row.domainDefinitionVersion,
+    evidenceSnapshotId: row.evidenceSnapshotId ?? undefined,
+    checkpointId: row.checkpointId ?? undefined,
+    packRef: {
+      id: row.packId,
+      version: row.packVersion,
+      contractVersion: row.packContractVersion as "1.0",
+      implementationDigest: row.packImplementationDigest,
+    },
     parentRunId: row.parentRunId ?? undefined,
     idempotencyKey: row.idempotencyKey,
     input: row.inputJson,
@@ -207,6 +176,7 @@ export function mapRun(
       structuredResult: artifact.structuredResultJson,
       normalizationStatus: artifact.normalizationStatus,
       rendererVersion: artifact.rendererVersion,
+      validationSummary: artifact.validationSummaryJson ?? undefined,
       createdAt: artifact.createdAt,
     } : undefined,
   };
@@ -245,6 +215,35 @@ async function claimLegacyRows(actor: RequestActor) {
     d1.prepare(
       `UPDATE memory_snapshots SET created_by_id = ?
        WHERE created_by_id = 'legacy'
+       AND automation_id IN (
+         SELECT id FROM automations WHERE owner_id = ? AND workspace_id = ?
+       )`,
+    ).bind(actor.ownerId, actor.ownerId, actor.workspaceId),
+    d1.prepare(
+      `UPDATE memory_schema_versions SET created_by_id = ?
+       WHERE created_by_id = 'legacy'
+       AND automation_id IN (
+         SELECT id FROM automations WHERE owner_id = ? AND workspace_id = ?
+       )`,
+    ).bind(actor.ownerId, actor.ownerId, actor.workspaceId),
+    d1.prepare(
+      `UPDATE domain_definition_versions SET created_by_id = ?
+       WHERE created_by_id = 'legacy'
+       AND automation_id IN (
+         SELECT id FROM automations WHERE owner_id = ? AND workspace_id = ?
+       )`,
+    ).bind(actor.ownerId, actor.ownerId, actor.workspaceId),
+    d1.prepare(
+      `UPDATE memory_records
+       SET updated_by_id = ?, provenance_json = json_set(provenance_json, '$.actorId', ?)
+       WHERE updated_by_id = 'legacy'
+       AND automation_id IN (
+         SELECT id FROM automations WHERE owner_id = ? AND workspace_id = ?
+       )`,
+    ).bind(actor.ownerId, actor.ownerId, actor.ownerId, actor.workspaceId),
+    d1.prepare(
+      `UPDATE memory_record_events SET actor_id = ?
+       WHERE actor_id = 'legacy'
        AND automation_id IN (
          SELECT id FROM automations WHERE owner_id = ? AND workspace_id = ?
        )`,
@@ -307,7 +306,6 @@ function draftEntities(
 ) {
   const automationId = createId("automation");
   const promptVersionId = createId("prompt");
-  const memorySnapshotId = createId("memory-snapshot");
   const scheduleLabel = scheduleLabelFor(
     input.scheduleKind,
     input.weekdays,
@@ -319,6 +317,12 @@ function draftEntities(
     timezone: input.timezone,
     holidayPolicy: input.holidayPolicy,
     holidays: input.holidays,
+  });
+  const kernel = draftInitialMemoryKernel({
+    actor,
+    automationId,
+    createInput: input,
+    now,
   });
   const automation: Automation = {
     id: automationId,
@@ -338,6 +342,9 @@ function draftEntities(
     status: input.activate ? "active" : "paused",
     promptVersion: 1,
     memoryVersion: 1,
+    domainPackId: kernel.domain.packId,
+    domainDefinitionVersion: 1,
+    memorySchemaVersion: 1,
     revision: 1,
     nextRunAt,
     createdAt: now,
@@ -354,34 +361,17 @@ function draftEntities(
     createdById: actor.ownerId,
     createdAt: now,
   };
-  const items: MemoryItem[] = input.initialMemoryItems.map((item) => ({
-    id: createId("memory"),
-    automationId,
-    subject: item.subject,
-    status: item.status,
-    note: item.note,
-    priority: item.priority,
-    updatedBy: "user",
-    updatedById: actor.ownerId,
-    updatedAt: now,
-  }));
-  const snapshot: MemorySnapshot = {
-    id: memorySnapshotId,
-    automationId,
-    version: 1,
-    items,
-    createdById: actor.ownerId,
-    createdAt: now,
-  };
   return {
     automation,
     promptVersion,
-    items,
-    snapshot,
+    items: kernel.legacyItems,
+    snapshot: kernel.snapshot,
+    kernel,
     compiledPrompt: compilePrompt({
       automation,
       promptVersion,
-      memoryItems: items,
+      memoryRecords: kernel.records,
+      domainDefinition: kernel.domain,
     }),
   };
 }
@@ -407,7 +397,7 @@ export async function createAutomation(
 ) {
   const now = new Date().toISOString();
   const draft = draftEntities(actor, input, now);
-  const { automation, promptVersion, items, snapshot } = draft;
+  const { automation, promptVersion, kernel } = draft;
   const d1 = getD1();
   const statements: D1PreparedStatement[] = [
     d1.prepare(
@@ -415,8 +405,9 @@ export async function createAutomation(
         id, workspace_id, owner_id, name, description, schedule_label,
         schedule_kind, weekdays_json, time, timezone, holiday_policy,
         holidays_json, owner, model, output_template, status, prompt_version,
-        memory_version, revision, next_run_at, created_at, updated_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        memory_version, domain_pack_id, domain_definition_version,
+        memory_schema_version, revision, next_run_at, created_at, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(
       automation.id,
       actor.workspaceId,
@@ -436,6 +427,9 @@ export async function createAutomation(
       automation.status,
       1,
       1,
+      automation.domainPackId,
+      automation.domainDefinitionVersion,
+      automation.memorySchemaVersion,
       1,
       automation.nextRunAt,
       now,
@@ -458,58 +452,20 @@ export async function createAutomation(
       actor.ownerId,
       now,
     ),
-  ];
-
-  for (const item of items) {
-    statements.push(
-      d1.prepare(
-        `INSERT INTO memory_items (
-          id, automation_id, subject, status, note, priority, source_run_id,
-          updated_by, updated_by_id, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      ).bind(
-        item.id,
-        automation.id,
-        item.subject,
-        item.status,
-        item.note ?? null,
-        item.priority,
-        null,
-        "user",
-        actor.ownerId,
-        now,
-      ),
-      d1.prepare(
-        `INSERT INTO memory_events (
-          id, automation_id, memory_item_id, event_type, before_json,
-          after_json, source, actor_id, created_at
-        ) VALUES (?,?,?,?,?,?,?,?,?)`,
-      ).bind(
-        createId("memory-event"),
-        automation.id,
-        item.id,
-        "create",
-        null,
-        JSON.stringify(item),
-        "user",
-        actor.ownerId,
-        now,
-      ),
-    );
-  }
-  statements.push(
     d1.prepare(
-      `INSERT INTO memory_snapshots (
-        id, automation_id, version, items_json, created_by_id, created_at
-      ) VALUES (?,?,?,?,?,?)`,
+      `INSERT INTO automation_triggers (
+        id, automation_id, trigger_type, name, enabled, missed_run_policy,
+        config_json, created_at, updated_at
+      ) VALUES (?, ?, 'schedule', '기본 일정', 1, 'run_once', '{}', ?, ?)`,
     ).bind(
-      snapshot.id,
+      createId("trigger"),
       automation.id,
-      1,
-      JSON.stringify(items),
-      actor.ownerId,
+      now,
       now,
     ),
+  ];
+  statements.push(...initialMemoryKernelStatements(d1, kernel));
+  statements.push(
     d1.prepare(
       `INSERT INTO operation_events (
         id, workspace_id, owner_id, automation_id, run_id, event_type,
@@ -649,33 +605,23 @@ export async function getAutomationWorkspace(
 ): Promise<AutomationWorkspacePayload> {
   const automationRow = await assertOwnedAutomation(actor, automationId);
   const db = getDb();
+  // D1/Workers allow a small number of simultaneous outbound connections.
+  // Load the kernel first so its bounded query waves do not overlap with the
+  // surrounding workspace projections.
+  const kernel = await loadMemoryKernel(automationRow);
   const [
     promptRows,
-    memoryRows,
-    snapshotRows,
     runRows,
-    eventRows,
     updateRows,
     attentionRows,
   ] = await Promise.all([
     db.select().from(promptVersions)
       .where(eq(promptVersions.automationId, automationId))
       .orderBy(desc(promptVersions.version)),
-    db.select().from(memoryItems)
-      .where(eq(memoryItems.automationId, automationId))
-      .orderBy(desc(memoryItems.priority), asc(memoryItems.subject)),
-    db.select().from(memorySnapshots)
-      .where(eq(memorySnapshots.automationId, automationId))
-      .orderBy(desc(memorySnapshots.version))
-      .limit(30),
     db.select().from(executionRuns)
       .where(eq(executionRuns.automationId, automationId))
       .orderBy(desc(executionRuns.createdAt))
       .limit(21),
-    db.select().from(memoryEvents)
-      .where(eq(memoryEvents.automationId, automationId))
-      .orderBy(desc(memoryEvents.createdAt))
-      .limit(100),
     db.select().from(userUpdates)
       .where(eq(userUpdates.automationId, automationId))
       .orderBy(desc(userUpdates.createdAt))
@@ -706,16 +652,13 @@ export async function getAutomationWorkspace(
     );
   }
   const promptVersion = mapPromptVersion(currentPromptRow);
-  const mappedMemory = memoryRows.map(mapMemoryItem);
   return {
     automation,
     promptVersion,
     promptVersions: promptRows.map(mapPromptVersion),
-    memoryItems: mappedMemory,
-    memorySnapshots: snapshotRows.map(mapMemorySnapshot),
+    ...kernel,
     runs: runPage.map((run) => mapRun(run, artifactByRun.get(run.id))),
     runsNextCursor: runRows.length > 20 ? runPage.at(-1)?.createdAt : undefined,
-    memoryEvents: eventRows.map(mapMemoryEvent),
     userUpdates: updateRows.map((row): UserUpdate => ({
       id: row.id,
       automationId: row.automationId,
@@ -731,7 +674,8 @@ export async function getAutomationWorkspace(
     compiledPrompt: compilePrompt({
       automation,
       promptVersion,
-      memoryItems: mappedMemory,
+      memoryRecords: kernel.memoryRecords,
+      domainDefinition: kernel.domainDefinition,
     }),
   };
 }
@@ -1011,18 +955,6 @@ export async function restorePromptVersion(
   );
 }
 
-function actionForMemoryStatus(
-  status: MemoryStatus,
-  unchanged: boolean,
-): UserUpdate["action"] {
-  if (unchanged) return "note";
-  if (status === "important") return "prioritize";
-  if (status === "resolved") return "resolve";
-  if (status === "blocked") return "block";
-  if (status === "ignored") return "ignore";
-  return "track";
-}
-
 export interface ApplyMemoryChangeInput {
   expectedRevision: number;
   expectedMemoryVersion: number;
@@ -1036,214 +968,21 @@ export interface ApplyMemoryChangeInput {
   source?: "user" | "result_suggestion";
 }
 
+/**
+ * Compatibility command for existing clients. The request itself is treated as
+ * explicit approval, but the kernel still persists and validates a proposal
+ * before applying it. New clients should use the preview/approve endpoints.
+ */
 export async function applyMemoryChange(
   actor: RequestActor,
   automationId: string,
   input: ApplyMemoryChangeInput,
 ) {
-  if (![
-    "tracking",
-    "important",
-    "in_progress",
-    "blocked",
-    "resolved",
-    "ignored",
-  ].includes(input.nextStatus)) {
-    throw new AppError("VALIDATION_ERROR", "메모리 상태가 올바르지 않습니다.", 400);
-  }
-  if (input.source && !["user", "result_suggestion"].includes(input.source)) {
-    throw new AppError("VALIDATION_ERROR", "메모리 변경 출처가 올바르지 않습니다.", 400);
-  }
-  const automationRow = await assertOwnedAutomation(actor, automationId);
-  if (
-    automationRow.revision !== input.expectedRevision
-    || automationRow.memoryVersion !== input.expectedMemoryVersion
-  ) {
-    throw new AppError(
-      "VERSION_CONFLICT",
-      "메모리가 다른 화면에서 변경되었습니다.",
-      409,
-    );
-  }
-  const currentRows = await getDb()
-    .select()
-    .from(memoryItems)
-    .where(eq(memoryItems.automationId, automationId))
-    .orderBy(desc(memoryItems.priority), asc(memoryItems.subject));
-  const current = input.memoryItemId
-    ? currentRows.find((row) => row.id === input.memoryItemId)
-    : undefined;
-  if (input.memoryItemId && !current) {
-    throw new AppError("MEMORY_ITEM_NOT_FOUND", "메모리 항목이 없습니다.", 404);
-  }
-  const subject = current?.subject ?? input.subject?.trim();
-  if (!subject || subject.length > 160) {
-    throw new AppError("VALIDATION_ERROR", "메모리 주제가 필요합니다.", 400);
-  }
-  if (input.nextNote !== undefined && input.nextNote.length > 1_000) {
-    throw new AppError("VALIDATION_ERROR", "메모리는 최대 1,000자입니다.", 400);
-  }
-  if (
-    !current
-    && currentRows.some(
-      (row) => row.subject.toLocaleLowerCase() === subject.toLocaleLowerCase(),
-    )
-  ) {
-    throw new AppError("MEMORY_SUBJECT_CONFLICT", "같은 메모리 주제가 있습니다.", 409);
-  }
-  const priority = input.nextPriority
-    ?? (input.nextStatus === "important"
-      ? Math.max(current?.priority ?? 50, 90)
-      : current?.priority ?? 50);
-  if (!Number.isInteger(priority) || priority < 0 || priority > 100) {
-    throw new AppError("VALIDATION_ERROR", "우선순위가 올바르지 않습니다.", 400);
-  }
-  const now = new Date().toISOString();
-  const itemId = current?.id ?? createId("memory");
-  const nextItem: MemoryItem = {
-    id: itemId,
-    automationId,
-    subject,
-    status: input.nextStatus,
-    note: input.nextNote?.trim() || current?.note || undefined,
-    priority,
-    sourceRunId: current?.sourceRunId ?? input.runId,
-    updatedBy: "user",
-    updatedById: actor.ownerId,
-    updatedAt: now,
-  };
-  const nextItems = currentRows
-    .filter((row) => row.id !== itemId)
-    .map(mapMemoryItem)
-    .concat(nextItem)
-    .sort((a, b) => b.priority - a.priority || a.subject.localeCompare(b.subject));
-  const nextVersion = input.expectedMemoryVersion + 1;
-  const eventId = createId("memory-event");
-  const d1 = getD1();
-  const statements: D1PreparedStatement[] = [];
-  if (current) {
-    statements.push(d1.prepare(
-      `UPDATE memory_items SET
-        status = ?, note = ?, priority = ?, source_run_id = ?,
-        updated_by = 'user', updated_by_id = ?, updated_at = ?
-       WHERE id = ? AND automation_id = ?`,
-    ).bind(
-      nextItem.status,
-      nextItem.note ?? null,
-      nextItem.priority,
-      nextItem.sourceRunId ?? null,
-      actor.ownerId,
-      now,
-      itemId,
-      automationId,
-    ));
-  } else {
-    statements.push(d1.prepare(
-      `INSERT INTO memory_items (
-        id, automation_id, subject, status, note, priority, source_run_id,
-        updated_by, updated_by_id, updated_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    ).bind(
-      itemId,
-      automationId,
-      nextItem.subject,
-      nextItem.status,
-      nextItem.note ?? null,
-      nextItem.priority,
-      nextItem.sourceRunId ?? null,
-      "user",
-      actor.ownerId,
-      now,
-    ));
-  }
-  statements.push(
-    d1.prepare(
-      `INSERT INTO memory_events (
-        id, automation_id, memory_item_id, event_type, before_json,
-        after_json, source, actor_id, created_at
-      ) VALUES (?,?,?,?,?,?,?,?,?)`,
-    ).bind(
-      eventId,
-      automationId,
-      itemId,
-      current
-        ? current.status !== nextItem.status
-          ? "status_change"
-          : current.priority !== nextItem.priority
-            ? "priority"
-            : "note"
-        : "create",
-      current ? JSON.stringify(mapMemoryItem(current)) : null,
-      JSON.stringify(nextItem),
-      input.source ?? "user",
-      actor.ownerId,
-      now,
-    ),
-    d1.prepare(
-      `INSERT INTO memory_snapshots (
-        id, automation_id, version, items_json, created_by_id, created_at
-      ) VALUES (?,?,?,?,?,?)`,
-    ).bind(
-      createId("memory-snapshot"),
-      automationId,
-      nextVersion,
-      JSON.stringify(nextItems),
-      actor.ownerId,
-      now,
-    ),
-    d1.prepare(
-      `UPDATE automations
-       SET memory_version = ?, revision = revision + 1, updated_at = ?
-       WHERE id = ? AND owner_id = ? AND workspace_id = ?
-         AND revision = ? AND memory_version = ?`,
-    ).bind(
-      nextVersion,
-      now,
-      automationId,
-      actor.ownerId,
-      actor.workspaceId,
-      input.expectedRevision,
-      input.expectedMemoryVersion,
-    ),
-    d1.prepare(
-      `INSERT INTO user_updates (
-        id, automation_id, run_id, result_item_id, action, value_json,
-        memory_event_id, actor_id, created_at
-      ) VALUES (?,?,?,?,?,?,?,?,?)`,
-    ).bind(
-      createId("user-update"),
-      automationId,
-      input.runId ?? null,
-      input.resultItemId ?? null,
-      actionForMemoryStatus(
-        nextItem.status,
-        current?.status === nextItem.status,
-      ),
-      JSON.stringify({
-        before: current ? mapMemoryItem(current) : null,
-        after: nextItem,
-        approvedSuggestion: input.source === "result_suggestion",
-      }),
-      eventId,
-      actor.ownerId,
-      now,
-    ),
-  );
-  try {
-    await d1.batch(statements);
-  } catch (error) {
-    if (error instanceof Error && /unique|constraint/i.test(error.message)) {
-      throw new AppError("VERSION_CONFLICT", "메모리 변경이 충돌했습니다.", 409);
-    }
-    throw error;
-  }
-  const updated = await assertOwnedAutomation(actor, automationId);
-  if (updated.memoryVersion !== nextVersion) {
-    throw new AppError("VERSION_CONFLICT", "메모리 활성 버전 변경이 충돌했습니다.", 409);
-  }
+  await applyLegacyMemoryChange(actor, automationId, input);
   return getAutomationWorkspace(actor, automationId);
 }
 
+/** Compatibility command; new clients preview a restore and approve its proposal. */
 export async function restoreMemoryVersion(
   actor: RequestActor,
   automationId: string,
@@ -1254,138 +993,10 @@ export async function restoreMemoryVersion(
   },
 ) {
   const automationRow = await assertOwnedAutomation(actor, automationId);
-  if (
-    automationRow.revision !== input.expectedRevision
-    || automationRow.memoryVersion !== input.expectedMemoryVersion
-  ) {
-    throw new AppError("VERSION_CONFLICT", "메모리 복원이 충돌했습니다.", 409);
-  }
-  const sourceRows = await getDb()
-    .select()
-    .from(memorySnapshots)
-    .where(and(
-      eq(memorySnapshots.automationId, automationId),
-      eq(memorySnapshots.version, input.version),
-    ))
-    .limit(1);
-  const source = sourceRows[0];
-  if (!source) {
-    throw new AppError("MEMORY_VERSION_NOT_FOUND", "복원할 메모리가 없습니다.", 404);
-  }
-  const currentRows = await getDb()
-    .select()
-    .from(memoryItems)
-    .where(eq(memoryItems.automationId, automationId));
-  const currentById = new Map(currentRows.map((row) => [row.id, row]));
-  const restoredIds = new Set(source.itemsJson.map((item) => item.id));
-  const now = new Date().toISOString();
-  const nextVersion = input.expectedMemoryVersion + 1;
-  const restoredItems: MemoryItem[] = source.itemsJson.map((item) => ({
-    ...item,
-    updatedBy: "user",
-    updatedById: actor.ownerId,
-    updatedAt: now,
-  }));
-  for (const current of currentRows) {
-    if (restoredIds.has(current.id)) continue;
-    restoredItems.push({
-      ...mapMemoryItem(current),
-      status: "ignored",
-      updatedBy: "user",
-      updatedById: actor.ownerId,
-      updatedAt: now,
-    });
-  }
-
-  const d1 = getD1();
-  const statements: D1PreparedStatement[] = [];
-  for (const item of restoredItems) {
-    const before = currentById.get(item.id);
-    if (before) {
-      statements.push(d1.prepare(
-        `UPDATE memory_items SET
-          subject = ?, status = ?, note = ?, priority = ?, source_run_id = ?,
-          updated_by = 'user', updated_by_id = ?, updated_at = ?
-         WHERE id = ? AND automation_id = ?`,
-      ).bind(
-        item.subject,
-        item.status,
-        item.note ?? null,
-        item.priority,
-        item.sourceRunId ?? null,
-        actor.ownerId,
-        now,
-        item.id,
-        automationId,
-      ));
-    } else {
-      statements.push(d1.prepare(
-        `INSERT INTO memory_items (
-          id, automation_id, subject, status, note, priority, source_run_id,
-          updated_by, updated_by_id, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      ).bind(
-        item.id,
-        automationId,
-        item.subject,
-        item.status,
-        item.note ?? null,
-        item.priority,
-        item.sourceRunId ?? null,
-        "user",
-        actor.ownerId,
-        now,
-      ));
-    }
-    statements.push(d1.prepare(
-      `INSERT INTO memory_events (
-        id, automation_id, memory_item_id, event_type, before_json,
-        after_json, source, actor_id, created_at
-      ) VALUES (?,?,?,?,?,?,?,?,?)`,
-    ).bind(
-      createId("memory-event"),
-      automationId,
-      item.id,
-      "restore",
-      before ? JSON.stringify(mapMemoryItem(before)) : null,
-      JSON.stringify(item),
-      "user",
-      actor.ownerId,
-      now,
-    ));
-  }
-  statements.push(
-    d1.prepare(
-      `INSERT INTO memory_snapshots (
-        id, automation_id, version, items_json, created_by_id, created_at
-      ) VALUES (?,?,?,?,?,?)`,
-    ).bind(
-      createId("memory-snapshot"),
-      automationId,
-      nextVersion,
-      JSON.stringify(restoredItems),
-      actor.ownerId,
-      now,
-    ),
-    d1.prepare(
-      `UPDATE automations
-       SET memory_version = ?, revision = revision + 1, updated_at = ?
-       WHERE id = ? AND owner_id = ? AND workspace_id = ?
-         AND revision = ? AND memory_version = ?`,
-    ).bind(
-      nextVersion,
-      now,
-      automationId,
-      actor.ownerId,
-      actor.workspaceId,
-      input.expectedRevision,
-      input.expectedMemoryVersion,
-    ),
-  );
-  await d1.batch(statements);
-  const updated = await assertOwnedAutomation(actor, automationId);
-  if (updated.memoryVersion !== nextVersion) {
-    throw new AppError("VERSION_CONFLICT", "메모리 복원이 충돌했습니다.", 409);
-  }
+  const proposal = await previewMemoryRestore(actor, automationId, {
+    ...input,
+    expectedSchemaVersion: automationRow.memorySchemaVersion,
+  });
+  await approveMemoryMutation(actor, automationId, proposal.id);
   return getAutomationWorkspace(actor, automationId);
 }

@@ -15,6 +15,8 @@
 - `SCHEDIO_ENVIRONMENT`: `staging` 또는 `production`
 - `SCHEDIO_NOTIFICATION_WEBHOOK_URL`: 완료·실패 알림 webhook
 
+외부 signed webhook의 secret은 평문으로 저장하지 않고 SHA-256 digest만 D1에 저장합니다. 내부 event endpoint와 lifecycle processor는 `SCHEDIO_INTERNAL_SECRET`으로 보호합니다.
+
 `SCHEDIO_SIMULATOR_MODE=enabled`는 로컬과 격리된 테스트에서만 허용합니다. 운영 또는 스테이징의 실제 모델 리허설에서는 제거합니다. 비밀 값은 저장소, 빌드 산출물, 클라이언트 환경 변수, 로그에 기록하지 않습니다.
 
 ## 2. 배포 전 게이트
@@ -42,7 +44,7 @@ npx wrangler d1 migrations apply site-creator-d1 --remote --config dist/server/w
 npx wrangler d1 execute site-creator-d1 --remote --config dist/server/wrangler.json --command "SELECT name FROM d1_migrations ORDER BY id; SELECT COUNT(*) AS automations FROM automations;"
 ```
 
-단일 추가 컬럼인 `0003`은 백업 확인 후 `drizzle/rollback/0003_hesitant_riptide.sql`을 수동 적용할 수 있습니다. 테이블과 소유권 모델을 재구성한 `0002`는 역방향 SQL로 데이터 손실 위험을 만들지 않고, 배포 전 D1 export를 새 데이터베이스에 import한 뒤 바인딩을 되돌리는 방식으로 롤백합니다.
+`0004`~`0006`은 범용 메모리, 실행 체크포인트·플랫폼 기능, 데이터 수명주기 작업 테이블을 추가합니다. 이 변경은 역방향 DROP으로 롤백하지 않습니다. 배포 전 D1 export를 새 데이터베이스에 import한 뒤 애플리케이션과 바인딩을 함께 되돌리는 방식으로 롤백합니다.
 
 복구 리허설:
 
@@ -62,7 +64,9 @@ npx wrangler d1 execute site-creator-d1 --remote --config dist/server/wrangler.j
 - 해결된 확인 필요 작업과 운영 이벤트는 180일 후 제거합니다.
 - 보관은 자동화를 비활성 상태로 남기며 이력을 삭제하지 않습니다.
 - 영구 삭제는 먼저 보관한 뒤 현재 revision과 정확한 자동화 이름을 다시 확인합니다.
-- `GET /api/automations/:id/export`는 소유권 확인 후 프롬프트, 메모리, 실행, 구조화 결과와 접근 가능한 원본을 JSON으로 내보냅니다.
+- `POST /api/automations/:id/export`는 영속 export job을 만들고, `/internal/data-lifecycle/process` 또는 매분 cron이 R2 artifact를 생성합니다. `GET /api/exports/:id`로 상태를 확인하고 `/api/exports/:id/download`로 받습니다.
+- `GET /api/automations/:id/export`는 소규모 데이터와 하위 호환을 위한 즉시 JSON 경로입니다.
+- R2 삭제 실패는 `data_lifecycle_jobs`의 `r2_delete` tombstone으로 남아 최대 5회 백오프 재시도됩니다.
 
 보존 작업은 매일 UTC 03:00에 실행되며, 필요하면 내부 키로 `POST /internal/retention`을 호출합니다.
 
