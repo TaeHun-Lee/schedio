@@ -9,6 +9,7 @@ export interface SchedioEnv {
   SCHEDIO_SIMULATOR_MODE?: string;
   SCHEDIO_ENVIRONMENT?: string;
   SCHEDIO_NOTIFICATION_WEBHOOK_URL?: string;
+  SCHEDIO_TRUST_TAILSCALE_HEADERS?: string;
 }
 
 export function getRuntimeEnv() {

@@ -9,15 +9,17 @@
     "dev": "vinext dev",
     "build": "vinext build",
     "start": "vinext start",
+    "start:self-hosted": "node scripts/self-host-start.mjs",
     "test": "npm run typecheck && npm run lint && npm run test:unit && npm run build && npm run test:integration && npm run test:e2e",
-    "test:unit": "node --test tests/api-contract.test.mjs && node --experimental-strip-types --test tests/memory-kernel.test.ts tests/platform-features.test.ts tests/prompt-compiler.test.ts tests/result-schema.test.ts tests/schedule.test.ts tests/execution-reliability.test.ts tests/notification.test.ts",
+    "test:unit": "node --test tests/api-contract.test.mjs tests/self-host-runtime.test.mjs && node --experimental-strip-types --test tests/memory-kernel.test.ts tests/platform-features.test.ts tests/prompt-compiler.test.ts tests/result-schema.test.ts tests/schedule.test.ts tests/execution-reliability.test.ts tests/notification.test.ts",
     "test:integration": "node --test tests/api-integration.test.mjs",
     "test:e2e": "playwright test",
     "test:security": "npm audit --omit=dev",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "wrangler d1 migrations apply site-creator-d1 --local --config dist/server/wrangler.json"
+    "db:migrate:local": "wrangler d1 migrations apply site-creator-d1 --local --config dist/server/wrangler.json",
+    "db:migrate:self-hosted": "node scripts/self-host-migrate.mjs"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",

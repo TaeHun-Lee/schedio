@@ -11,6 +11,8 @@ const EMAIL_HEADER = "oai-authenticated-user-email";
 const NAME_HEADER = "oai-authenticated-user-full-name";
 const NAME_ENCODING_HEADER = "oai-authenticated-user-full-name-encoding";
 const WORKSPACE_HEADER = "oai-authenticated-workspace-id";
+const TAILSCALE_LOGIN_HEADER = "tailscale-user-login";
+const TAILSCALE_NAME_HEADER = "tailscale-user-name";
 
 function isLocalRequest(request: Request) {
   const hostname = new URL(request.url).hostname;
@@ -18,7 +20,11 @@ function isLocalRequest(request: Request) {
 }
 
 export function actorFromRequest(request: Request): RequestActor {
-  const email = request.headers.get(EMAIL_HEADER)?.trim().toLowerCase();
+  const trustTailscaleHeaders = getRuntimeEnv().SCHEDIO_TRUST_TAILSCALE_HEADERS === "enabled";
+  const tailscaleLogin = trustTailscaleHeaders
+    ? request.headers.get(TAILSCALE_LOGIN_HEADER)?.trim().toLowerCase()
+    : undefined;
+  const email = request.headers.get(EMAIL_HEADER)?.trim().toLowerCase() || tailscaleLogin;
   if (!email) {
     if (isLocalRequest(request)) {
       return {
@@ -36,7 +42,9 @@ export function actorFromRequest(request: Request): RequestActor {
   }
 
   const encodedName = request.headers.get(NAME_HEADER);
-  let displayName = email;
+  let displayName = trustTailscaleHeaders
+    ? request.headers.get(TAILSCALE_NAME_HEADER)?.trim() || email
+    : email;
   if (
     encodedName
     && request.headers.get(NAME_ENCODING_HEADER) === "percent-encoded-utf-8"
