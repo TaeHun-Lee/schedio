@@ -1,6 +1,17 @@
 "use client";
 
-import { LoaderCircle, Plus, Trash2 } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Code2,
+  Database,
+  Eye,
+  LoaderCircle,
+  Plus,
+  Rocket,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { schedioApi } from "@/lib/client/schedioApi";
 import type {
@@ -256,40 +267,60 @@ export function CreateScheduleDialog({
       description="저장 전에 다음 실행 시각과 실제로 모델에 전달될 프롬프트를 확인합니다."
       onClose={onClose}
       labelledBy="create-automation-title"
+      className="create-automation-dialog"
       footer={(
-        <>
-          <button className="secondary-button" type="button" onClick={onClose} disabled={Boolean(busy)}>
+        <div className="creation-footer-actions">
+          <button className="secondary-button creation-cancel-button" type="button" onClick={onClose} disabled={Boolean(busy)}>
             취소
           </button>
           <button
-            className="secondary-button"
+            className="secondary-button creation-preview-button"
             type="button"
             onClick={() => void handlePreview()}
             disabled={!canPreview || Boolean(busy)}
             data-testid="preview-automation"
           >
-            {busy === "preview" ? <LoaderCircle className="spin" size={14} /> : null}
+            {busy === "preview" ? <LoaderCircle className="spin" size={16} /> : <Eye size={16} aria-hidden="true" />}
             다음 실행 미리보기
           </button>
           <button
-            className="primary-button"
+            className="primary-button creation-save-button"
             type="submit"
             form="create-automation-form"
             disabled={!preview || Boolean(busy)}
             data-testid="save-automation"
           >
-            {busy === "save" ? <LoaderCircle className="spin" size={14} /> : null}
+            {busy === "save" ? <LoaderCircle className="spin" size={16} /> : <Rocket size={16} aria-hidden="true" />}
             {draft.activate ? "활성화하고 저장" : "중지 상태로 저장"}
           </button>
-        </>
+        </div>
       )}
     >
       <form id="create-automation-form" className="schedule-form" onSubmit={handleSubmit}>
-        <fieldset>
-          <legend>1. 이름과 목적</legend>
+        <div className="creation-intro">
+          <span className="creation-intro-icon"><Sparkles size={18} aria-hidden="true" /></span>
+          <div>
+            <strong>한 번 설정하면, Schedio가 일정마다 같은 기준으로 실행합니다.</strong>
+            <span>필수 정보만 입력한 뒤 미리보기에서 프롬프트와 메모리를 최종 확인하세요.</span>
+          </div>
+        </div>
+
+        <ol className="creation-step-rail" aria-label="자동화 생성 단계">
+          {["기본 정보", "실행 일정", "프롬프트", "도메인", "메모리"].map((label, index) => (
+            <li key={label}>
+              <span>{index + 1}</span>
+              <strong>{label}</strong>
+            </li>
+          ))}
+        </ol>
+
+        <fieldset className="form-section form-section-identity">
+          <legend><span>1</span> 이름과 목적</legend>
+          <p className="form-section-description">결과 목록에서 빠르게 구분할 이름과 이 자동화의 목적을 적어주세요.</p>
           <label>
-            <span>자동화 이름</span>
+            <span>자동화 이름 <em>필수</em></span>
             <input
+              aria-label="자동화 이름"
               autoFocus
               required
               maxLength={120}
@@ -310,8 +341,9 @@ export function CreateScheduleDialog({
           </label>
         </fieldset>
 
-        <fieldset>
-          <legend>2. 실행 일정</legend>
+        <fieldset className="form-section form-section-schedule">
+          <legend><span>2</span> 실행 일정</legend>
+          <p className="form-section-description">반복 주기와 실행 기준 시간대를 지정합니다.</p>
           <div className="form-row">
             <label>
               <span>반복 규칙</span>
@@ -400,29 +432,36 @@ export function CreateScheduleDialog({
           ) : null}
         </fieldset>
 
-        <fieldset>
-          <legend>3. 프롬프트와 결과 형식</legend>
-          <label>
-            <span>기본 프롬프트</span>
-            <textarea
-              required
-              rows={5}
-              maxLength={20000}
-              value={draft.initialPromptInstruction}
-              onChange={(event) => update("initialPromptInstruction", event.target.value)}
-              placeholder="AI가 매 실행에서 수행할 작업을 구체적으로 작성하세요."
-            />
-          </label>
-          <label>
-            <span>출력 지침</span>
-            <textarea
-              required
-              rows={3}
-              maxLength={8000}
-              value={draft.initialOutputInstruction}
-              onChange={(event) => update("initialOutputInstruction", event.target.value)}
-            />
-          </label>
+        <fieldset className="form-section form-section-wide form-section-prompt">
+          <legend><span>3</span> 프롬프트와 결과 형식</legend>
+          <p className="form-section-description">모델이 반복해서 수행할 일과 결과를 표현하는 방식을 분리해 작성합니다.</p>
+          <div className="prompt-field-grid">
+            <label>
+              <span>기본 프롬프트 <em>필수</em></span>
+              <textarea
+                aria-label="기본 프롬프트"
+                required
+                rows={5}
+                maxLength={20000}
+                value={draft.initialPromptInstruction}
+                onChange={(event) => update("initialPromptInstruction", event.target.value)}
+                placeholder="예: 지난 실행 이후의 핵심 변화를 조사하고, 근거와 함께 우선순위를 분석하세요."
+              />
+              <small>매 실행에서 수행할 작업과 판단 기준을 구체적으로 적어주세요.</small>
+            </label>
+            <label>
+              <span>출력 지침 <em>필수</em></span>
+              <textarea
+                aria-label="출력 지침"
+                required
+                rows={5}
+                maxLength={8000}
+                value={draft.initialOutputInstruction}
+                onChange={(event) => update("initialOutputInstruction", event.target.value)}
+              />
+              <small>리포트 구조, 출처 표기, 다음 실행을 위한 메모리 제안 방식을 정의합니다.</small>
+            </label>
+          </div>
           <div className="form-row">
             <label>
               <span>결과 템플릿</span>
@@ -445,9 +484,9 @@ export function CreateScheduleDialog({
           </div>
         </fieldset>
 
-        <fieldset>
-          <legend>4. 도메인 계약</legend>
-          <p className="field-help">세 형태 모두 같은 범용 메모리 커널과 승인 흐름을 사용합니다.</p>
+        <fieldset className="form-section form-section-domain">
+          <legend><span>4</span> 도메인 계약</legend>
+          <p className="form-section-description">메모리의 구조와 검증 수준을 선택합니다. 모든 형태는 같은 승인 흐름을 사용합니다.</p>
           <div className="form-row">
             <label>
               <span>도메인 형태</span>
@@ -487,6 +526,14 @@ export function CreateScheduleDialog({
             ) : null}
           </div>
           <label><span>도메인 이름</span><input value={domainName} maxLength={120} onChange={(event) => { setDomainName(event.target.value); setPreview(undefined); }} /></label>
+          <div className="domain-kind-note">
+            <Check size={15} aria-hidden="true" />
+            <span>{domainKind === "generic"
+              ? "스키마 없이 문자열과 자유형 JSON을 바로 사용할 수 있습니다."
+              : domainKind === "predefined"
+                ? "검증된 Pack의 스키마와 리포트 계약을 그대로 사용합니다."
+                : "선언형 JSON Schema와 검증 규칙을 직접 구성합니다."}</span>
+          </div>
           {domainKind === "user_defined" ? (
             <div className="domain-create-fields">
               <label><span>메모리 JSON Schema</span><textarea rows={7} value={memorySchemaText} onChange={(event) => { setMemorySchemaText(event.target.value); setPreview(undefined); }} placeholder="비우면 schemaless" /></label>
@@ -503,19 +550,9 @@ export function CreateScheduleDialog({
           ) : null}
         </fieldset>
 
-        <fieldset>
-          <legend>5. 초기 메모리</legend>
-          <label>
-            <span>범용 MemoryRecord JSON 배열</span>
-            <textarea
-              rows={8}
-              value={initialRecordsText}
-              onChange={(event) => { setInitialRecordsText(event.target.value); setPreview(undefined); }}
-              placeholder={'[{"namespace":"general","recordType":"note","label":"관찰","value":"원문","managementState":"tracking","priority":50}]'}
-              aria-label="초기 MemoryRecord JSON"
-            />
-          </label>
-          <p className="field-help">다음 실행에도 유지할 추적 대상만 등록하세요.</p>
+        <fieldset className="form-section form-section-memory">
+          <legend><span>5</span> 초기 메모리</legend>
+          <p className="form-section-description">다음 실행에도 유지할 사실, 목표 또는 추적 대상을 등록하세요.</p>
           <div className="memory-editor-list">
             {quickMemoryEntries.map((item, index) => (
               <div className="memory-editor-row" key={index}>
@@ -582,8 +619,17 @@ export function CreateScheduleDialog({
               </div>
             ))}
           </div>
+          {quickMemoryEntries.length === 0 ? (
+            <div className="memory-empty-state">
+              <span><Database size={20} aria-hidden="true" /></span>
+              <div>
+                <strong>아직 추적 대상이 없습니다.</strong>
+                <small>필요할 때만 추가하세요. 초기 메모리 없이도 자동화를 만들 수 있습니다.</small>
+              </div>
+            </div>
+          ) : null}
           <button
-            className="secondary-button"
+            className="secondary-button memory-add-button"
             type="button"
             onClick={() => updateQuickMemoryEntries([
               ...quickMemoryEntries,
@@ -592,19 +638,45 @@ export function CreateScheduleDialog({
           >
             <Plus size={14} /> 추적 대상 추가
           </button>
+          <details className="advanced-json-disclosure">
+            <summary>
+              <Code2 size={16} aria-hidden="true" />
+              <span><strong>고급: MemoryRecord JSON 직접 입력</strong><small>복합 레코드나 기존 데이터를 가져올 때 사용합니다.</small></span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </summary>
+            <label>
+              <span>범용 MemoryRecord JSON 배열</span>
+              <textarea
+                rows={8}
+                value={initialRecordsText}
+                onChange={(event) => { setInitialRecordsText(event.target.value); setPreview(undefined); }}
+                placeholder={'[{"namespace":"general","recordType":"note","label":"관찰","value":"원문","managementState":"tracking","priority":50}]'}
+                aria-label="초기 MemoryRecord JSON"
+              />
+            </label>
+          </details>
         </fieldset>
 
         <label className="activation-check">
           <input
+            className="activation-input"
             type="checkbox"
             checked={draft.activate}
             onChange={(event) => update("activate", event.target.checked)}
           />
-          <span>저장 후 자동화를 즉시 활성화합니다.</span>
+          <span className="activation-toggle" aria-hidden="true"><span /></span>
+          <span className="activation-copy">
+            <strong>저장 후 즉시 활성화</strong>
+            <small>미리보기와 검증을 통과한 설정으로 첫 실행을 예약합니다.</small>
+          </span>
         </label>
 
         {preview ? (
           <section className="automation-preview" aria-live="polite" data-testid="automation-preview">
+            <header>
+              <span><Check size={16} aria-hidden="true" /></span>
+              <div><strong>실행 준비가 완료되었습니다.</strong><small>아래 고정 입력으로 첫 실행이 예약됩니다.</small></div>
+            </header>
             <div>
               <strong>다음 실행</strong>
               <span>

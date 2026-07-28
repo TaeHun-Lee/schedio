@@ -10,6 +10,7 @@ interface ModalDialogProps {
   children: ReactNode;
   footer?: ReactNode;
   labelledBy?: string;
+  className?: string;
 }
 
 export function ModalDialog({
@@ -19,6 +20,7 @@ export function ModalDialog({
   children,
   footer,
   labelledBy = "modal-title",
+  className,
 }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -65,7 +67,7 @@ export function ModalDialog({
       }}
     >
       <div
-        className="modal-card"
+        className={["modal-card", className].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
