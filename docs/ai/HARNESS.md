@@ -1,89 +1,66 @@
-# Schedio LLM 작업 하네스
+# Schedio 작업 하네스
 
-> 목적: 다른 LLM이 범위를 넓히거나 설계 계약을 추측하지 않고, 검증 가능한 세로 흐름으로 Schedio를 변경하게 한다.
+> 목적: 요청에 맞는 작업 방식과 최소 충분 검증을 선택하고, 필요할 때만 검증 범위를 확장한다.
 
-## 1. 입력 계약
+## 1. 범위 결정
 
-작업 지시는 아래 정보를 명시한다. 빠진 정보가 저장 구조나 제품 행동을 materially 바꾸지 않으면 저장소 근거로 합리적으로 결정하고, 범위를 바꾸는 선택만 사용자에게 묻는다.
+- 사용자의 목표, 명시된 기준 문서, 포함·제외 범위와 완료 기준을 우선한다.
+- 빠진 정보가 제품 행동, 저장 구조, 외부 상태 또는 결과 방향을 materially 바꾸지 않으면 저장소 근거로 합리적으로 결정한다.
+- 범위를 바꾸는 선택이나 새로운 외부 권한이 필요할 때만 사용자에게 묻는다.
+- 작업 시작 시 `git status --short`를 확인하고 기존 사용자 변경을 보존한다.
+- 문서와 코드는 [문서 지도](../INDEX.md) 및 `AGENTS.md`의 code-intelligence routing에 따라 필요한 부분만 읽는다.
 
-```text
-목표:
-허용된 기준 문서:
-포함 범위:
-제외 범위:
-완료 기준:
-필수 검증:
-산출물:
-```
+## 2. 작업 모드 선택
 
-“관련해서 좋아 보이는 작업”은 포함 범위가 아니다. 기준 문서와 완료 기준에 없는 기능, 리팩터링, 문서, 배포, 외부 연동을 임의로 추가하지 않는다.
+한 요청에 여러 모드가 필요하면 각각의 경계를 분리한다.
 
-## 2. 시작 게이트
+| 모드 | 허용되는 기본 행동 | 완료 근거 |
+|---|---|---|
+| 답변·검토 | 읽기와 근거 확인. 요청되지 않은 수정·배포 없음 | 관련 소스·문서·검증 결과를 인용한 판정 |
+| 진단 | 재현 또는 가장 좁은 진단 명령. 수정은 요청에 포함될 때만 수행 | 원인과 영향 범위, 재현 또는 직접 증거 |
+| 문서·설정·정리 | 명시된 파일과 참조만 변경 | 링크·경로·stale 표현·diff 검사 |
+| 구현 | 영향받는 표면만 포함한 작은 완결 변경 | 완료 기준과 직접 연결된 focused test |
+| 출시·운영 | 사용자가 승인한 환경과 대상만 변경 | 운영 문서가 요구하는 환경별 증거와 승인 |
 
-1. `git status --short`로 기존 변경을 확인하고 사용자 변경을 보존한다.
-2. [문서 지도](../INDEX.md)에 따라 필요한 계약만 읽는다.
-3. 요청을 독립적으로 검증 가능한 세로 작업으로 분할한다.
-4. 각 작업에 설계 불변조건, 변경 표면, 실패 사례, 검증 명령을 연결한다.
-5. 제품 코드 변경 전 현재 테스트 또는 재현 절차로 기준선을 확보한다.
+설명·검토·진단 요청을 자동으로 구현 작업으로 확장하지 않는다. 문서나 설정 변경을 제품 세로 흐름으로 취급하지 않는다.
 
-## 3. 반복 루프
+## 3. 구현 루프
 
-각 세로 작업마다 다음 순서를 반복한다.
+구현 모드에서만 다음을 반복한다.
 
-```text
-DESIGN
-  요구사항 → 타입 → 저장소 → 서버 API → UI/클라이언트 → 테스트 추적
-  불변조건과 stale/ownership/idempotency/복구 실패 사례 정의
+1. 설계: 요구사항에 실제로 영향받는 타입, 저장소, API, UI, 운영 표면과 실패 사례를 식별한다. 해당하지 않는 층은 제외한다.
+2. 구현: 요청을 만족하는 가장 작은 완결 변경을 수행한다. 저장 데이터나 공개 계약을 바꾸면 호환·감사·복구 영향을 함께 다룬다.
+3. 검증: 변경과 직접 연결된 가장 작은 테스트 또는 정적 검사를 먼저 실행한다.
+4. 확대: 아래 조건 중 하나가 있을 때만 인접 테스트나 상위 suite로 넓힌다.
+   - 공유 경계나 공용 계약을 변경했다.
+   - focused 검증이 실패했고 영향 범위를 더 좁힐 수 없다.
+   - 여러 하위 시스템의 완료 또는 출시 준비를 판정한다.
+   - 사용자가 전체 회귀나 특정 gate를 요구했다.
+5. 판정: 완료 기준마다 직접 증거가 있으면 완료하고, 런타임·외부 환경이 필요한 항목은 별도 gate로 남긴다.
 
-IMPLEMENT
-  가장 작은 완결 변경
-  새 D1 변경은 forward-only migration 생성
-  이전 저장 데이터 adapter는 HTTP·클라이언트 계약으로 노출 금지
+이전 작업의 테스트를 매 반복마다 자동 재실행하지 않는다. 현재 변경이 그 계약을 다시 건드릴 때만 재검증한다.
 
-VERIFY
-  좁은 테스트 → 통합 테스트 → 영향받은 E2E
-  실패 원인이 계약이면 DESIGN으로 복귀
-  이전 세로 작업 회귀 포함
+## 4. 검증 선택
 
-ACCEPT
-  완료 기준별 직접 근거 기록
-  근거가 없으면 pending으로 유지
-```
+아래는 고정 명령 목록이 아니라 선택 기준이다. 동일 범주의 전체 suite보다 관련 파일·시나리오를 우선한다.
 
-한 단계의 타입만 추가하거나 UI만 그린 상태는 세로 작업 완료가 아니다. 타입, 저장, API, 사용 흐름, 감사·복구, 테스트 중 요구사항에 해당하는 표면을 함께 닫는다.
+| 변경 표면 | 기본 검증 | 확대 조건 |
+|---|---|---|
+| 문서·Skill·Harness | 로컬 링크와 경로, stale 계약 검색, frontmatter/YAML, `git diff --check` | 문서 생성기나 그래프 입력 계약을 바꾼 경우 해당 생성·갱신 명령 |
+| 타입·순수 로직·validator | 관련 test 파일; 공개 TypeScript 계약에 영향이 있으면 typecheck; 변경 파일 lint | 공용 직렬화·registry·compiler 경계를 바꾼 경우 관련 소비자 테스트 |
+| D1 schema·migration | 새 migration과 manifest/seal 검사, 영향받는 repository 또는 migration test | 여러 저장 경로나 기존 데이터 전환을 바꾼 경우 관련 integration |
+| API·repository·scheduler·execution | 영향받는 integration과 ownership·stale·idempotency·오류 사례 | 공유 실행 경계나 영속 lineage를 바꾼 경우 인접 integration |
+| 제품 UI | 변경한 흐름의 component 또는 Playwright scenario | layout·interaction·접근성에 영향이 있을 때만 mobile·keyboard·axe |
+| 의존성·보안 | 변경된 dependency/lockfile 또는 명시된 보안 범위 검사 | 출시 또는 사용자가 전체 audit를 요구한 경우 `npm run test:security` |
 
-## 4. Schedio 전용 거부 조건
+`npm test` 전체는 출시·pre-merge·전역 완료 판정, 격리할 수 없는 횡단 변경, 또는 사용자의 명시적 요청에만 사용한다. focused 검증으로 충분한 작은 단위에 전체 build·integration·E2E를 자동으로 붙이지 않는다.
 
-다음 변경은 설계 위반으로 거부한다.
+외부 서비스, 원격 DB, Pi, 배포, 실제 모델/provider와 destructive migration은 로컬 검증의 확대 단계가 아니다. 사용자 권한과 운영 절차가 별도로 필요하다.
 
-- core/server/DB schema의 업무 도메인 이름 조건문 또는 전용 테이블
-- User-defined Domain에서 임의 서버 코드나 표현식 실행
-- 승인 전 MemoryRecord·MemorySnapshot·활성 schema/domain version 변경
-- 과거 migration, event, snapshot, result, checkpoint 덮어쓰기
-- 누락된 pinned pack을 Generic으로 조용히 대체
-- 소유권·same-origin·입력 크기·schema 검증 우회
-- 실행 중 고정한 prompt/memory/schema/domain/evidence를 최신 값으로 재조회해 교체
-- simulator 결과를 실모델 또는 원격 출시 통과로 표기
+## 5. 완료 보고
 
-## 5. 검증 매트릭스
-
-| 변경 표면 | 최소 검증 |
-|---|---|
-| 문서·하네스 | 링크·경로 검색, stale 계약 검색, skill validator, `git diff --check` |
-| 타입·kernel·validator | typecheck, lint, unit |
-| D1 schema·repository·migration | migration inspection, unit, integration |
-| API·scheduler·execution·feedback·restore | integration과 ownership/stale/idempotency 음성 사례 |
-| 제품 UI | 관련 Playwright, mobile viewport, keyboard, axe |
-| 횡단 완료 작업 | `npm test`, `npm run test:security` |
-
-## 6. 완료 보고 계약
-
-최종 보고에는 다음만 포함한다.
-
-- 완료된 사용자 결과
-- 변경된 계약 표면과 migration
-- 완료 기준별 검증 결과
-- 남은 외부 게이트
-- 커밋·배포 여부
-
-작업 중 만든 일회성 분석·프롬프트 문서는 완료 후 상위 설계, 정합성 문서, 테스트로 흡수하고 삭제한다.
+- 사용자에게 제공된 결과를 먼저 말한다.
+- 변경한 계약 표면과 migration 유무를 밝힌다.
+- 실행한 focused 검증과 실행하지 않은 상위·외부 gate를 구분한다.
+- 커밋, push, 배포 또는 외부 변경 여부를 명시한다.
+- 일회성 분석·프롬프트·검수 문서는 현재 권위 문서나 테스트에 필요한 내용만 흡수하고 별도 산출물로 남기지 않는다.

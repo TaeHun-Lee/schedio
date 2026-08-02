@@ -18,7 +18,7 @@
    - [API 계약](./reference/API.md): 현재 HTTP 경계, route 목록과 UI 기능 커버리지
    - [운영·복구 런북](./reference/OPERATIONS.md): 배포, 마이그레이션, 보존, 장애 대응과 외부 출시 게이트
 5. AI 실행 지원
-   - [실행 하네스](./ai/HARNESS.md): 범위 고정, 세로 분할, 설계 → 구현 → 검증 루프
+   - [실행 하네스](./ai/HARNESS.md): 작업 모드 선택, 범위 고정, 최소 충분 검증과 확대 조건
    - [Schedio Engineering skill](./ai/skills/schedio-engineering/SKILL.md): 저장소 작업 절차와 불변조건
    - [Migration epoch baseline·cutover](./ai/MIGRATION_EPOCH_CUTOVER_DESIGN.md): 봉인된 manifest/generator가 현재 경로와 본문을 사용하므로 이동하지 않는 migration 생성·전환 계약
 

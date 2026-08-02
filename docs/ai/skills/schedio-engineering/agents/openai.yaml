@@ -1,4 +1,4 @@
 interface:
   display_name: "Schedio Engineering"
-  short_description: "Architecture-safe Schedio implementation"
-  default_prompt: "Use $schedio-engineering to implement this Schedio change through design, implementation, and verification."
+  short_description: "Proportional Schedio engineering guidance"
+  default_prompt: "Use $schedio-engineering to handle this Schedio task within scope and verify only the affected surfaces."
