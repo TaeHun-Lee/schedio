@@ -1065,9 +1065,9 @@
     "semantic_hash": ""
   },
   "tests/api-integration.test.mjs": {
-    "mtime": 1785438638.7396958,
-    "ast_hash": "2fce811b9b7b0b0263a629e999248359",
-    "semantic_hash": "2fce811b9b7b0b0263a629e999248359"
+    "mtime": 1785667850.5163238,
+    "ast_hash": "9a59cfe4b4e92937af6beb2a0e0c7fba",
+    "semantic_hash": ""
   },
   "tests/automation-erasure-guard.test.ts": {
     "mtime": 1785405545.131411,

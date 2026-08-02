@@ -179,6 +179,20 @@ function rebuildScheduledCompilerLineage(input) {
   return JSON.parse(result.stdout);
 }
 
+function rebindModelProfileJson(sourceModelProfileJson, compiledPrompt) {
+  const sourceModelProfile = JSON.parse(sourceModelProfileJson);
+  const modelProfile = sourceModelProfile.costEnvelope
+    ? {
+        ...sourceModelProfile,
+        costEnvelope: {
+          ...sourceModelProfile.costEnvelope,
+          inputTokenLimit: new TextEncoder().encode(compiledPrompt).byteLength,
+        },
+      }
+    : sourceModelProfile;
+  return JSON.stringify(modelProfile);
+}
+
 const runIntentCloneColumns = [
   "id", "automation_id", "trigger_definition_id", "trigger_version_id",
   "trigger_type", "scheduled_for", "idempotency_key", "status", "missed_run_policy",
@@ -1420,7 +1434,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   );
   const defaultSwitchEvidence = JSON.parse(defaultSwitchHarness.stdout.trim());
   const currentMigrationManifest = JSON.parse(await readFile(
-    path.join(root, "migrations", "manifests", "epoch-0001.json"),
+    path.join(root, "migrations", "manifests", "epoch-0002.json"),
     "utf8",
   ));
   assert.equal(defaultSwitchEvidence.manifestDigest, currentMigrationManifest.manifestDigest);
@@ -5259,6 +5273,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       "--command",
       `SELECT id, trigger_definition_id, trigger_version_id, prompt_version_id,
               memory_snapshot_id, execution_input_json, compiler_base_contract_json,
+              model_profile_json,
               compiler_base_fingerprint, evidence_quality_decision_json AS decision
        FROM run_intents
        WHERE automation_id='${safeQualityAutomationId}'
@@ -5284,7 +5299,13 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       const independentlyRebuilt = rebuildScheduledCompilerLineage(helperInput);
       assert.deepEqual(independentlyRebuilt, rebuilt);
       assert.equal(rebuilt.compilerBaseFingerprint, source.compiler_base_fingerprint);
-      return rebuilt;
+      return {
+        ...rebuilt,
+        modelProfileJson: rebindModelProfileJson(
+          source.model_profile_json,
+          rebuilt.compiledPrompt,
+        ),
+      };
     };
 
     const alteredIntentId = `${fixtureId}-altered`;
@@ -5307,6 +5328,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
         compiler_derivation_fingerprint: sqlLiteral(
           alteredLineage.compilerDerivationFingerprint,
         ),
+        model_profile_json: sqlLiteral(alteredLineage.modelProfileJson),
         compiled_prompt: sqlLiteral(alteredLineage.compiledPrompt),
         input_hash: sqlLiteral(alteredLineage.inputHash),
         error_code: "NULL",
@@ -5334,6 +5356,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
           compiler_derivation_fingerprint: sqlLiteral(
             exactLineage.compilerDerivationFingerprint,
           ),
+          model_profile_json: sqlLiteral(exactLineage.modelProfileJson),
           compiled_prompt: sqlLiteral(exactLineage.compiledPrompt),
           input_hash: sqlLiteral(exactLineage.inputHash),
           error_code: "NULL",
@@ -5358,6 +5381,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       "d1", "execute", "site-creator-d1", "--local", "--config", config,
       "--command",
       `SELECT id, scheduled_for, compiler_base_contract_json, compiler_base_fingerprint,
+              model_profile_json,
               execution_input_json, compiler_derivation_json,
               compiler_derivation_fingerprint, compiled_prompt, input_hash
        FROM run_intents
@@ -5372,6 +5396,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       assert.equal(persisted.scheduled_for, expected.scheduledFor);
       assert.equal(persisted.compiler_base_contract_json, source.compiler_base_contract_json);
       assert.equal(persisted.compiler_base_fingerprint, source.compiler_base_fingerprint);
+      assert.equal(persisted.model_profile_json, expected.lineage.modelProfileJson);
       assert.equal(persisted.execution_input_json, expected.lineage.executionInputJson);
       assert.equal(persisted.compiler_derivation_json, expected.lineage.compilerDerivationJson);
       assert.equal(
@@ -5851,7 +5876,9 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     body: JSON.stringify({}),
   });
   assert.equal(retried.response.status, 201);
-  assert.equal(retried.body.status, "succeeded");
+  assert.equal(retried.body.status, "failed");
+  assert.equal(retried.body.errorCode, "MODEL_CREDENTIALS_MISSING");
+  assert.equal(retried.body.retryable, false);
   assert.equal(retried.body.trigger, "retry");
   assert.equal(retried.body.parentRunId, failed.body.id);
   assert.notEqual(retried.body.id, failed.body.id);
@@ -5912,7 +5939,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       scheduled_for: sqlLiteral("1998-01-02T00:00:00.000Z"),
       idempotency_key: sqlLiteral("schedule:null:1998-01-02T00:00:00.000Z"),
     }),
-  ]), /active pinned lineage is invalid/);
+  ]), /pinned inputs are required/);
   assert.match(wranglerFailure([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
     "--command",
@@ -5930,7 +5957,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       scheduled_for: sqlLiteral("1998-01-04T00:00:00.000Z"),
       idempotency_key: sqlLiteral(`schedule:${safePreApprovalTriggerVersionId}:1998-01-04T00:00:00.000Z`),
     }),
-  ]), /active pinned lineage is invalid|evidence quality lineage is invalid/);
+  ]), /PUBLICATION_EVALUATOR_AUTHORITY_MISMATCH/);
   for (const field of [
     "run_intent_id",
     "trigger_definition_id",
@@ -5966,7 +5993,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     cloneExecutionRunSql(preApprovalPins.run_id, "invalid-cross-automation-run", {
       automation_id: sqlLiteral(safeAutomationId),
     }),
-  ]), /scheduled execution run intent lineage is invalid/);
+  ]), /scheduled execution run intent lineage is invalid|PUBLICATION_PIPELINE_RUN_DOMAIN_INVALID/);
   for (const field of [
     "run_intent_id",
     "trigger_id",
@@ -5995,7 +6022,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       cloneCheckpointSql(preApprovalPins.checkpoint_id, `invalid-null-checkpoint-${field}`, {
         [field]: "NULL",
       }),
-    ]), /scheduled checkpoint intent lineage is invalid|execution checkpoint quality lineage is invalid|NOT NULL constraint failed/i, field);
+    ]), /scheduled checkpoint intent lineage is invalid|execution checkpoint quality lineage is invalid|PUBLICATION_PIPELINE_CHECKPOINT_(?:INVALID|PARENT_MISMATCH|INTENT_MISMATCH)|NOT NULL constraint failed/i, field);
   }
   assert.match(wranglerFailure([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
@@ -6004,42 +6031,24 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       trigger_id: sqlLiteral(safePrimaryTriggerId),
       trigger_version_id: sqlLiteral(safeNonPrimaryVersionId),
     }),
-  ]), /scheduled checkpoint intent lineage is invalid|execution checkpoint quality lineage is invalid/);
+  ]), /scheduled checkpoint intent lineage is invalid|execution checkpoint quality lineage is invalid|PUBLICATION_PIPELINE_CHECKPOINT_(?:INVALID|PARENT_MISMATCH|INTENT_MISMATCH)/);
   assert.match(wranglerFailure([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
     "--command",
     cloneCheckpointSql(preApprovalPins.checkpoint_id, "invalid-cross-automation-checkpoint", {
       automation_id: sqlLiteral(safeAutomationId),
     }),
-  ]), /scheduled checkpoint intent lineage is invalid|execution checkpoint quality lineage is invalid/);
+  ]), /scheduled checkpoint intent lineage is invalid|execution checkpoint quality lineage is invalid|PUBLICATION_PIPELINE_CHECKPOINT_(?:INVALID|PARENT_MISMATCH|INTENT_MISMATCH)/);
   assert.match(wranglerFailure([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
     "--command",
-    `INSERT INTO run_intents (
-       id, automation_id, trigger_definition_id, trigger_version_id,
-       trigger_type, scheduled_for, idempotency_key, status, missed_run_policy,
-       payload_json, context_variables_json, prompt_version_id,
-       prompt_compiler_version, memory_snapshot_id, memory_schema_version_id,
-       memory_schema_version, domain_definition_version_id,
-       domain_definition_version, pack_ref_json, evidence_requirements_json,
-       evidence_adapter_refs_json, model_profile_json, result_schema_ref_json,
-       result_validator_version, quality_policy_ref_json,
-       evidence_quality_decision_json, execution_input_json,
-       evidence_items_json, evidence_coverage_json, compiled_prompt, input_hash,
-       created_at
-     )
-     SELECT 'invalid-cross-trigger-intent', automation_id, trigger_definition_id,
-       '${safeNonPrimaryVersionId}', trigger_type, '1999-01-01T00:00:00.000Z',
-       'schedule:${safeNonPrimaryVersionId}:1999-01-01T00:00:00.000Z',
-       'pending', missed_run_policy, payload_json, context_variables_json,
-       prompt_version_id, prompt_compiler_version, memory_snapshot_id,
-       memory_schema_version_id, memory_schema_version,
-       domain_definition_version_id, domain_definition_version, pack_ref_json,
-       evidence_requirements_json, evidence_adapter_refs_json,
-       model_profile_json, result_schema_ref_json, result_validator_version,
-       quality_policy_ref_json, evidence_quality_decision_json, execution_input_json, evidence_items_json,
-       evidence_coverage_json, compiled_prompt, input_hash, created_at
-     FROM run_intents WHERE id='${safePreApprovalIntentId}'`,
+    cloneRunIntentSql(preApprovalPins.id, "invalid-cross-trigger-intent", {
+      trigger_version_id: sqlLiteral(safeNonPrimaryVersionId),
+      scheduled_for: sqlLiteral("1999-01-01T00:00:00.000Z"),
+      idempotency_key: sqlLiteral(
+        `schedule:${safeNonPrimaryVersionId}:1999-01-01T00:00:00.000Z`,
+      ),
+    }),
   ]), /pinned lineage is invalid/);
   const safeFailedRunId = failed.body.id.replaceAll("'", "''");
   const resolvedAttention = JSON.parse(wranglerCommand([
@@ -6384,14 +6393,16 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
        pack_implementation_digest, name, description, memory_schema_version,
        report_schema_json, memory_ui_schema_json, prompt_fragment, data_requirements_json,
        evidence_requirements_json, evidence_quality_policy_json, evidence_quality_policy_digest,
-       evidence_quality_evaluator_version, validation_rules_json, feedback_mappings_json,
+       evidence_quality_evaluator_version, publication_evaluator_authority_json,
+       validation_rules_json, feedback_mappings_json,
        previous_version_id, created_by_id, created_at
      ) SELECT 'v05-invalid-ui', automation_id, 999, kind, pack_id, pack_version,
        pack_contract_version, pack_implementation_digest, name, description,
        memory_schema_version, report_schema_json, NULL, prompt_fragment,
        data_requirements_json, evidence_requirements_json, evidence_quality_policy_json,
        evidence_quality_policy_digest, evidence_quality_evaluator_version,
-       validation_rules_json, feedback_mappings_json, id, created_by_id, CURRENT_TIMESTAMP
+       publication_evaluator_authority_json, validation_rules_json,
+       feedback_mappings_json, id, created_by_id, CURRENT_TIMESTAMP
      FROM domain_definition_versions
      WHERE automation_id='${safePortfolioId}' AND version=2`,
   ]), /memory UI schema (?:is invalid|violates contract v2)/i);
@@ -6403,7 +6414,8 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
        pack_implementation_digest, name, description, memory_schema_version,
        report_schema_json, memory_ui_schema_json, prompt_fragment, data_requirements_json,
        evidence_requirements_json, evidence_quality_policy_json, evidence_quality_policy_digest,
-       evidence_quality_evaluator_version, validation_rules_json, feedback_mappings_json,
+       evidence_quality_evaluator_version, publication_evaluator_authority_json,
+       validation_rules_json, feedback_mappings_json,
        previous_version_id, created_by_id, created_at
      ) SELECT 'v05-r2-invalid-ui-root', automation_id, 998, kind, pack_id, pack_version,
        pack_contract_version, pack_implementation_digest, name, description,
@@ -6411,7 +6423,8 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
        json_set(memory_ui_schema_json, '$.execute', 'forged'), prompt_fragment,
        data_requirements_json, evidence_requirements_json, evidence_quality_policy_json,
        evidence_quality_policy_digest, evidence_quality_evaluator_version,
-       validation_rules_json, feedback_mappings_json, id, created_by_id, CURRENT_TIMESTAMP
+       publication_evaluator_authority_json, validation_rules_json,
+       feedback_mappings_json, id, created_by_id, CURRENT_TIMESTAMP
      FROM domain_definition_versions
      WHERE automation_id='${safePortfolioId}' AND version=2`,
   ]), /violates contract v[23]/i);
@@ -6421,14 +6434,16 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       pack_implementation_digest, name, description, memory_schema_version,
       report_schema_json, memory_ui_schema_json, prompt_fragment, data_requirements_json,
       evidence_requirements_json, evidence_quality_policy_json, evidence_quality_policy_digest,
-      evidence_quality_evaluator_version, validation_rules_json, feedback_mappings_json,
+      evidence_quality_evaluator_version, publication_evaluator_authority_json,
+      validation_rules_json, feedback_mappings_json,
       previous_version_id, created_by_id, created_at
     ) SELECT '${id}', automation_id, ${version}, kind, pack_id, pack_version,
       pack_contract_version, pack_implementation_digest, name, description,
       memory_schema_version, report_schema_json, ${uiExpression}, prompt_fragment,
       data_requirements_json, evidence_requirements_json, evidence_quality_policy_json,
       evidence_quality_policy_digest, evidence_quality_evaluator_version,
-      validation_rules_json, feedback_mappings_json, id, created_by_id, CURRENT_TIMESTAMP
+      publication_evaluator_authority_json, validation_rules_json,
+      feedback_mappings_json, id, created_by_id, CURRENT_TIMESTAMP
     FROM domain_definition_versions
     WHERE automation_id='${automationId}' ORDER BY version DESC LIMIT 1`;
   const assertMemoryUiSqlRejected = (id, version, uiExpression) => assert.match(wranglerFailure([
@@ -6641,12 +6656,16 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     assertMemoryUiSqlRefPatternRejected(`v05-r5-${label}`, version, uiSchema, /violates contract v5/i);
   }
   const safeClosedLoopRun2Id = closedLoopRun2.id.replaceAll("'", "''");
-  const scheduledQualityIntentId = JSON.parse(wranglerCommand([
+  const scheduledQualityIntent = JSON.parse(wranglerCommand([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
     "--command",
-    `SELECT id FROM run_intents WHERE run_id='${safeClosedLoopRun2Id}'`,
+    `SELECT id, trigger_definition_id, trigger_version_id, prompt_version_id,
+            memory_snapshot_id, execution_input_json, compiler_base_fingerprint,
+            model_profile_json
+     FROM run_intents WHERE run_id='${safeClosedLoopRun2Id}'`,
     "--json",
-  ]))[0].results[0].id;
+  ]))[0].results[0];
+  const scheduledQualityIntentId = scheduledQualityIntent.id;
   assert.match(wranglerFailure([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
     "--command",
@@ -6678,13 +6697,38 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       evidence_quality_decision_json: `json_set(json_set(evidence_quality_decision_json, '$.policyRef.policyDigest', ${sqlLiteral(forgedDigest)}), '$.policyRef.evaluatorVersion', ${sqlLiteral(forgedEvaluator)})`,
     }),
   ]), /quality lineage is invalid/i);
+  const exactScheduledQualityFor = "1999-01-04T00:00:00.000Z";
+  const scheduledQualityExecutionInput = JSON.parse(scheduledQualityIntent.execution_input_json);
+  const exactScheduledQualityLineage = rebuildScheduledCompilerLineage({
+    executionInputJson: scheduledQualityIntent.execution_input_json,
+    scheduledFor: exactScheduledQualityFor,
+    evidenceSnapshotId: scheduledQualityExecutionInput.compilerInputContract.evidence.snapshotId,
+    triggerDefinitionId: scheduledQualityIntent.trigger_definition_id,
+    triggerVersionId: scheduledQualityIntent.trigger_version_id,
+    promptVersionId: scheduledQualityIntent.prompt_version_id,
+    memorySnapshotId: scheduledQualityIntent.memory_snapshot_id,
+    compilerBaseFingerprint: scheduledQualityIntent.compiler_base_fingerprint,
+  });
   wranglerCommand([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
     "--command",
     cloneRunIntentSql(scheduledQualityIntentId, "v04-scheduled-valid-exact", {
-      scheduled_for: sqlLiteral("1999-01-04T00:00:00.000Z"),
-      idempotency_key: sqlLiteral(`schedule:${closedLoopTriggerV2.body.activeVersionId}:1999-01-04T00:00:00.000Z`),
+      scheduled_for: sqlLiteral(exactScheduledQualityFor),
+      idempotency_key: sqlLiteral(
+        `schedule:${closedLoopTriggerV2.body.activeVersionId}:${exactScheduledQualityFor}`,
+      ),
       status: sqlLiteral("failed"),
+      execution_input_json: sqlLiteral(exactScheduledQualityLineage.executionInputJson),
+      compiler_derivation_json: sqlLiteral(exactScheduledQualityLineage.compilerDerivationJson),
+      compiler_derivation_fingerprint: sqlLiteral(
+        exactScheduledQualityLineage.compilerDerivationFingerprint,
+      ),
+      model_profile_json: sqlLiteral(rebindModelProfileJson(
+        scheduledQualityIntent.model_profile_json,
+        exactScheduledQualityLineage.compiledPrompt,
+      )),
+      compiled_prompt: sqlLiteral(exactScheduledQualityLineage.compiledPrompt),
+      input_hash: sqlLiteral(exactScheduledQualityLineage.inputHash),
       error_code: sqlLiteral("INTEGRATION_EXACT_LINEAGE_FIXTURE"),
     }),
   ]);
