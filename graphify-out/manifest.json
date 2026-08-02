@@ -1060,9 +1060,9 @@
     "semantic_hash": "ff2c0dea95e261117bce36b16428b23d"
   },
   "tests/api-contract.test.mjs": {
-    "mtime": 1785428247.9388092,
-    "ast_hash": "5be8fde002249c05c7a2d1a262d61922",
-    "semantic_hash": "5be8fde002249c05c7a2d1a262d61922"
+    "mtime": 1785659711.3501885,
+    "ast_hash": "b4ed14c31a614ea98d5e0792455ec71c",
+    "semantic_hash": ""
   },
   "tests/api-integration.test.mjs": {
     "mtime": 1785438638.7396958,

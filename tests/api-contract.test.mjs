@@ -13,7 +13,7 @@ test("the standard unit script assigns each test file once and uses the required
       .map((match) => match[1])
   ));
   assert.equal(new Set(testFiles).size, testFiles.length);
-  assert.equal(testFiles.length, 37);
+  assert.equal(testFiles.length, 38);
   for (const file of testFiles) assert.equal(existsSync(join(root, file)), true, file);
 
   const plainCommand = commands.find((command) => command.startsWith("node --test "));
