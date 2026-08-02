@@ -1,11 +1,13 @@
+import type {
+  ScheduleTriggerInput,
+  ScheduleTriggerPreview,
+} from "./schedule";
+
+export type { HolidayPolicy, ScheduleKind } from "./schedule";
+import type { HolidayPolicy, ScheduleKind } from "./schedule";
+
 export type AutomationStatus = "active" | "paused" | "archived";
 export type OutputTemplateType = "briefing" | "report" | "checklist";
-export type ScheduleKind =
-  | "daily"
-  | "weekdays"
-  | "weekly"
-  | "monthly_last_day";
-export type HolidayPolicy = "run" | "skip";
 
 export type RunStatus =
   | "queued"
@@ -19,6 +21,7 @@ export type RunTrigger = "scheduled" | "manual" | "retry" | "event" | "webhook" 
 export type ErrorStage =
   | "input"
   | "prompt"
+  | "evidence_quality"
   | "model"
   | "validation"
   | "storage"
@@ -50,7 +53,7 @@ export interface Automation {
   domainDefinitionVersion: number;
   memorySchemaVersion: number;
   revision: number;
-  nextRunAt: string;
+  nextRunAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -130,7 +133,29 @@ export interface ActionItem {
   priority: "high" | "medium" | "low";
 }
 
-export interface SourceItem {
+/** Model-authored source selection. Provenance fields are attached by the server. */
+export interface ModelSourceItem {
+  id: string;
+  evidenceId: string;
+  title: string;
+}
+
+/** Current immutable artifact source projected from the pinned EvidenceSnapshot. */
+export interface SourceItem extends ModelSourceItem {
+  publisher: string | null;
+  publishedAt: string | null;
+  url: string | null;
+  capturedAt: string;
+  freshness: "fresh" | "stale" | "unknown";
+  fetchStatus: "succeeded";
+  trustTier: "primary" | "trusted" | "unverified";
+  sourceType: string;
+  sourceRef: string | null;
+  requirementId: string | null;
+  contentHash: string | null;
+}
+
+export interface LegacySourceItem {
   id: string;
   publisher: string;
   title: string;
@@ -153,32 +178,267 @@ export interface ResultClaim {
   inference: boolean;
 }
 
-export interface StructuredResult {
-  envelopeVersion: "1.0";
+interface StructuredResultBase {
   headline: string;
   executiveSummary: string;
   changes: ResultItem[];
   findings: ResultItem[];
   actionItems: ActionItem[];
-  sources: SourceItem[];
   nextRunSuggestions: MemorySuggestion[];
   claims: ResultClaim[];
   domainData: JsonValue;
   detail: string;
 }
 
+/** The strict current model-write contract. */
+export interface ModelStructuredResult extends StructuredResultBase {
+  envelopeVersion: "2.0";
+  sources: ModelSourceItem[];
+}
+
+/** The strict current persisted contract after server source projection. */
+export interface StructuredResult extends StructuredResultBase {
+  envelopeVersion: "2.0";
+  sources: SourceItem[];
+}
+
+export type ResultSourceView =
+  | (SourceItem & { verification: "verified" | "legacy_unverified" })
+  | (LegacySourceItem & { verification: "legacy_unverified" });
+
+/** Read-only compatibility view; never accepted by the current write path. */
+export interface StructuredResultView extends StructuredResultBase {
+  envelopeVersion: "1.0" | "2.0";
+  sources: ResultSourceView[];
+}
+
+export interface ArtifactCompatibility {
+  mode: "current_verified" | "legacy_unverified";
+  message: string;
+}
+
+export interface ArtifactEvidenceItem {
+  evidenceId: string;
+  sourceType: string;
+  title: string;
+  source: string | null;
+  publisher: string | null;
+  publishedAt: string | null;
+  capturedAt: string | null;
+  freshness: "fresh" | "stale" | "unknown";
+  fetchStatus: "succeeded" | "failed" | "missing" | "unknown";
+  trustTier: "primary" | "trusted" | "unverified";
+  requirementId: string | null;
+  errorCode: string | null;
+}
+
+export interface ResultArtifactProvenance {
+  verification: "verified" | "legacy_unverified";
+  unavailable: string[];
+  dataCapturedAt: string | null;
+  trigger: {
+    label: string;
+    definitionId: string | null;
+    versionId: string | null;
+    scheduledFor: string | null;
+    contextVariables: Record<string, import("./domain").JsonValue>;
+  };
+  prompt: { version: number; id: string | null };
+  memory: { version: number; snapshotId: string | null; schemaVersion: number };
+  evidence: { snapshotId: string | null; capturedAt: string | null };
+  domain: {
+    definitionVersion: number;
+    definitionVersionId: string | null;
+    kind: import("./domain").DomainDefinitionKind | null;
+    name: string | null;
+    packRef: DomainPackRef | null;
+  };
+  reportSchema: {
+    domainDefinitionVersionId: string | null;
+    schema: JsonSchema | null;
+  };
+  publication: {
+    pipelineIdentity: string | null;
+    pipelineRef?: import("./domain").PublicationPipelineRef | null;
+    policyRef: import("./domain").ExactPublicationPolicyRef | null;
+    decision: import("./domain").PublicationDecision | null;
+  };
+  compiler: {
+    version: string | null;
+    triggerVersion: string | null;
+    inputContractVersion: PromptCompilerInputContract["contractVersion"] | null;
+    baseInputFingerprint: string | null;
+    resolvedInputFingerprint: string | null;
+    derivationFingerprint: string | null;
+    derivation: PromptCompilerDerivationContract | null;
+  };
+  checkpointId: string | null;
+}
+
+export interface PromptCompilerInputContract {
+  contractVersion: "schedio-prompt-input-v1";
+  compilerVersion: string;
+  automation: {
+    name: string;
+    description: string;
+    model: string;
+    outputTemplate: OutputTemplateType;
+  };
+  prompt: {
+    state: "future" | "pinned";
+    id: string | null;
+    version: number;
+    instruction: string;
+    outputInstruction: string;
+  };
+  domain: {
+    state: "future" | "pinned";
+    definitionVersionId: string | null;
+    definitionVersion: number;
+    kind: import("./domain").DomainDefinitionKind;
+    name: string;
+    packRef: import("./domain").DomainPackRef | null;
+    promptFragment: string | null;
+    dataRequirements: string[];
+    evidenceRequirements: import("./domain").EvidenceRequirement[];
+    evidenceQualityPolicy: import("./domain").EvidenceQualityPolicy;
+    validationRules: import("./domain").DeclarativeValidationRule[];
+  };
+  memory: {
+    state: "future" | "pinned";
+    snapshotId: string | null;
+    version: number;
+    schemaVersion: number;
+    domainDefinitionVersion: number;
+    projection: string;
+  };
+  evidence: {
+    state: "unavailable_until_execution" | "pinned";
+    snapshotId: string | null;
+    items: import("./domain").EvidenceItem[];
+  };
+  trigger: {
+    source: RunTrigger;
+    label: string;
+    scheduledFor: string | null;
+    capturedAt: string;
+    contextVariables: Record<string, import("./domain").JsonValue>;
+  };
+  previousRun: {
+    state: "unavailable_until_execution" | "pinned";
+    resultArtifactId: string | null;
+    summary: string | null;
+  };
+  reportSchema: import("./domain").JsonSchema | null;
+}
+
+/**
+ * Immutable link from a preview/base compiler input to the resolved runtime
+ * input. The fingerprints are over the exact detached contracts, not an
+ * assertion that preview placeholders equal runtime evidence or memory.
+ */
+export interface PromptCompilerDerivationContract {
+  contractVersion: "schedio-prompt-derivation-v1";
+  compilerVersion: string;
+  baseCompilerInputFingerprint: string;
+  resolvedCompilerInputFingerprint: string;
+  triggerDefinitionId: string | null;
+  triggerVersionId: string | null;
+  scheduledFor: string | null;
+  promptVersionId: string;
+  memorySnapshotId: string;
+  evidenceSnapshotId: string;
+  previousResultArtifactId: string | null;
+}
+
 export interface ExecutionInput {
   capturedAt: string;
   source: "manual" | "scheduled" | "retry" | "event" | "webhook" | "replay" | "evaluation";
   variables: Record<string, string>;
+  /** Exact provider implementations selected by the pinned Pack for this input. */
+  evidenceProviderRefs?: import("./domain").TrustedEvidenceProviderRef[];
   previousRunSummary?: string;
+  /** Exact prior artifact domain data used by trusted Pack comparison evaluators. */
+  previousRunDomainData?: import("./domain").JsonValue;
+  /** Present for compiler-v3+ runs; historical inputs remain readable without it. */
+  compilerInputContract?: PromptCompilerInputContract;
+  compilerInputFingerprint?: string;
+  compilerBaseContract?: PromptCompilerInputContract;
+  compilerBaseFingerprint?: string;
+  compilerDerivation?: PromptCompilerDerivationContract;
+  compilerDerivationFingerprint?: string;
 }
 
+export interface ModelCostEstimatorRef {
+  id: string;
+  version: string;
+  implementationDigest: string;
+}
+
+export interface ModelCostPolicyRef {
+  id: string;
+  version: string;
+  implementationDigest: string;
+  maxCostMicros: number;
+  maxInputTokens: number;
+  maxOutputTokens: number;
+  inputTokenAccounting: "utf8_bytes_upper_bound";
+}
+
+export interface ModelCostEnvelope {
+  inputTokenLimit: number;
+  outputTokenLimit: number;
+}
+
+export interface ModelPricingRates {
+  unit: "usd_per_million_tokens";
+  input: number;
+  cachedInput: number;
+  output: number;
+}
+
+export type ModelPricingStatus = "known" | "unknown" | "not_applicable";
+export type ModelPricingUnknownReason =
+  | "unsupported_model"
+  | "historical_unpinned"
+  | "pricing_ref_mismatch";
+
+export interface ModelPricingRef {
+  status: ModelPricingStatus;
+  provider: "openai" | "simulator";
+  model: string;
+  serviceTier: "default" | null;
+  catalogVersion: string;
+  catalogDigest: string;
+  pricingDigest: string;
+  sourceUrl: string | null;
+  effectiveDate: string | null;
+  retrievedDate: string;
+  rates: ModelPricingRates | null;
+  reason?: ModelPricingUnknownReason | "simulator";
+}
+
+export type ModelCostUnknownReason =
+  | ModelPricingUnknownReason
+  | "response_model_missing"
+  | "response_model_mismatch"
+  | "service_tier_missing"
+  | "service_tier_mismatch"
+  | "usage_missing"
+  | "token_details_missing"
+  | "token_values_invalid";
+
 export interface ModelUsage {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-  estimatedCostMicros: number;
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  costStatus: "known" | "unknown" | "not_applicable";
+  estimatedCostMicros: number | null;
+  costUnknownReason?: ModelCostUnknownReason;
+  actualServiceTier: string | null;
+  estimatorRef: ModelCostEstimatorRef;
+  pricingRef: ModelPricingRef;
 }
 
 export interface ResultArtifact {
@@ -187,10 +447,11 @@ export interface ResultArtifact {
   rawOutput?: string;
   rawOutputRef?: string;
   rawOutputBytes: number;
-  structuredResult: StructuredResult;
+  structuredResult: StructuredResultView;
   normalizationStatus: NormalizationStatus;
   rendererVersion: string;
   validationSummary?: ReportValidationSummary;
+  compatibility: ArtifactCompatibility;
   createdAt: string;
 }
 
@@ -207,6 +468,10 @@ export interface ExecutionRun {
   domainDefinitionVersion: number;
   evidenceSnapshotId?: string;
   checkpointId?: string;
+  runIntentId?: string;
+  triggerDefinitionId?: string;
+  triggerVersionId?: string;
+  contextVariables?: Record<string, import("./domain").JsonValue>;
   packRef?: DomainPackRef;
   parentRunId?: string;
   idempotencyKey: string;
@@ -226,13 +491,25 @@ export interface ExecutionRun {
   leaseUntil?: string;
   heartbeatAt?: string;
   cancelRequestedAt?: string;
+  /** Stable marker used to fetch the exact immutable artifact without embedding it. */
+  artifactId?: string;
   artifact?: ResultArtifact;
+  qualityPolicyRef?: import("./domain").QualityPolicyRef;
+  publicationPolicyRef?: import("./domain").ExactPublicationPolicyRef;
+  publicationPipelineRef?: import("./domain").PublicationPipelineRef;
+  publicationVerification?: "verified" | "legacy_unverified";
+  evidenceQualityDecision?: import("./domain").EvidenceQualityDecision;
   errorStage?: ErrorStage;
   errorCode?: string;
   errorMessage?: string;
   retryable?: boolean;
   recoveryAction?: string;
   createdAt: string;
+}
+
+export interface RunPagePayload {
+  runs: ExecutionRun[];
+  nextCursor?: string;
 }
 
 export interface PendingMemoryUpdate {
@@ -324,12 +601,82 @@ export interface DashboardPayload {
     ownerId: string;
   };
   automations: Automation[];
+  triggerDefinitions: import("./platform").TriggerDefinition[];
+  occurrences: DashboardOccurrence[];
+  pendingApprovals: DashboardPendingApproval[];
+  pendingApprovalCount: number;
+  range: DashboardDateRange;
   selected?: AutomationWorkspacePayload;
   attentionItems: AttentionItem[];
+  /** True when the owned open-attention query found at least one row beyond the response cap. */
+  attentionItemsHasMore: boolean;
   generatedAt: string;
 }
 
-export interface CreateAutomationInput {
+export interface DashboardDateRange {
+  from: string;
+  to: string;
+}
+
+export type DashboardOccurrenceStatus =
+  | "scheduled"
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "data_insufficient"
+  | "canceled";
+
+export type DashboardEvidenceState = "missing" | "failed" | "stale" | "unknown";
+
+export interface DashboardPendingApproval {
+  id: string;
+  proposalId: string;
+  automationId: string;
+  automationName: string;
+  proposalType: MemoryMutationProposal["proposalType"];
+  source: MemoryMutationProposal["source"];
+  summary: string;
+  runId?: string;
+  resultItemId?: string;
+  runIntentId?: string;
+  occurrenceId?: string;
+  occurrenceIdentity?: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/**
+ * Domain-neutral Today projection. Current occurrences are keyed by RunIntent;
+ * the next expected occurrence is keyed by the scheduler idempotency identity.
+ * `legacy_run` is read-only compatibility for historical runs without an intent.
+ */
+export interface DashboardOccurrence {
+  id: string;
+  identity: string;
+  kind: "intent" | "expected" | "legacy_run";
+  automationId: string;
+  automationName: string;
+  triggerType: "schedule" | "event" | "webhook" | "manual" | "replay" | "evaluation";
+  triggerDefinitionId?: string;
+  triggerVersionId?: string;
+  triggerLabel: string;
+  scheduledFor?: string;
+  status: DashboardOccurrenceStatus;
+  resultState: "available" | "missing" | "pending" | "not_applicable";
+  rangeRelation: "in_range" | "next_boundary" | "active_boundary";
+  evidenceStates: DashboardEvidenceState[];
+  runIntentId?: string;
+  runId?: string;
+  artifactId?: string;
+  headline?: string;
+  startedAt?: string;
+  completedAt?: string;
+  createdAt: string;
+}
+
+/** Shared normalized draft used by preview and the explicit internal adapter. */
+export interface CreateAutomationDraftInput {
   name: string;
   description: string;
   scheduleKind: ScheduleKind;
@@ -338,6 +685,11 @@ export interface CreateAutomationInput {
   timezone: string;
   holidayPolicy: HolidayPolicy;
   holidays?: string[];
+  /**
+   * Canonical multi-schedule input. Legacy callers may omit this and the
+   * top-level schedule fields are promoted to one schedule trigger.
+   */
+  scheduleTriggers?: ScheduleTriggerInput[];
   model: string;
   outputTemplate: OutputTemplateType;
   initialPromptInstruction: string;
@@ -353,8 +705,11 @@ export interface CreateAutomationInput {
     promptFragment?: string;
     dataRequirements?: string[];
     evidenceRequirements?: EvidenceRequirement[];
+    evidenceQualityPolicy?: import("./domain").EvidenceQualityPolicy;
+    declarativePublicationPolicy?: import("./domain").DeclarativePublicationPolicy;
     validationRules?: DeclarativeValidationRule[];
     feedbackMappings?: DeclarativeFeedbackMapping[];
+    memoryUiSchema?: import("./domain").MemoryUiSchema;
   };
   initialMemoryRecords: Array<{
     namespace: string;
@@ -367,6 +722,11 @@ export interface CreateAutomationInput {
     tags?: string[];
   }>;
   activate: boolean;
+}
+
+/** Public create contract: a fresh final compiler preview must be echoed. */
+export interface CreateAutomationInput extends CreateAutomationDraftInput {
+  compilerPreview: AutomationCreateCompilerPreview;
 }
 
 export interface PreviewMemoryMutationInput {
@@ -426,14 +786,50 @@ export interface PreviewDomainChangeInput {
   promptFragment?: string;
   dataRequirements?: string[];
   evidenceRequirements?: EvidenceRequirement[];
+  evidenceQualityPolicy?: import("./domain").EvidenceQualityPolicy;
+  declarativePublicationPolicy?: import("./domain").DeclarativePublicationPolicy;
   validationRules?: DeclarativeValidationRule[];
   feedbackMappings?: DeclarativeFeedbackMapping[];
+  memoryUiSchema?: import("./domain").MemoryUiSchema;
   migrationOperations?: MemoryMutationOperation[];
   changeReason: string;
 }
 
-export interface AutomationPreviewInput extends CreateAutomationInput {
+export interface AutomationPreviewInput extends CreateAutomationDraftInput {
   now?: string;
+}
+
+export interface AutomationScheduleFinalPreview extends ScheduleTriggerPreview {
+  /** Deterministic identity for this not-yet-persisted trigger in one preview payload. */
+  triggerPreviewId: string;
+  promptCompilerVersion: string;
+  compiledPrompt: string;
+  compilerInput: PromptCompilerInputContract;
+  compilerInputFingerprint: string;
+}
+
+export interface AutomationCreateCompilerPreview {
+  contractVersion: "schedio-create-compiler-preview-v1";
+  capturedAt: string;
+  normalizedCreateInputFingerprint: string;
+  scheduleTriggers: AutomationScheduleFinalPreview[];
+}
+
+export interface AutomationPreviewPayload {
+  nextRunAt: string;
+  scheduleTriggers: AutomationScheduleFinalPreview[];
+  /** Compatibility projection of the first schedule trigger's compiled prompt. */
+  compiledPrompt: string;
+  compilerPreview: AutomationCreateCompilerPreview;
+  scheduleLabel: string;
+  domainDefinition: DomainDefinitionVersion;
+  memorySchema: MemorySchemaVersion;
+  initialMemorySnapshot: MemorySnapshot;
+  validation: {
+    valid: boolean;
+    recordCount: number;
+    schemaMode: "schemaless" | "json_schema";
+  };
 }
 
 export interface UpdateAutomationInput {
@@ -451,16 +847,95 @@ export interface UpdateAutomationInput {
   status?: Exclude<AutomationStatus, "archived">;
 }
 
+export interface AutomationErasurePreviewInput {
+  expectedRevision: number;
+  confirmationName: string;
+}
+
+export interface AutomationErasurePreviewGuard {
+  contract: "automation-erasure-preview/v1";
+  automationId: string;
+  expectedRevision: number;
+  confirmationNameDigest: string;
+  previewedAt: string;
+  expiresAt: string;
+  guardDigest: string;
+}
+
+export interface AutomationErasurePreviewPayload {
+  automationId: string;
+  automationName: string;
+  revision: number;
+  dataRemoval: "all_automation_data";
+  previewGuard: AutomationErasurePreviewGuard;
+}
+
+export interface AutomationErasureConfirmationInput extends AutomationErasurePreviewInput {
+  previewGuard: AutomationErasurePreviewGuard;
+}
+
 export interface RunArtifactPayload {
+  artifactId: string;
   runId: string;
   automationId: string;
-  structuredResult: StructuredResult;
+  structuredResult: StructuredResultView;
   normalizationStatus: NormalizationStatus;
   rawOutput?: string;
   rawOutputBytes: number;
   rendererVersion: string;
   validationSummary?: ReportValidationSummary;
+  compatibility: ArtifactCompatibility;
+  provenance: ResultArtifactProvenance;
+  evidenceItems: ArtifactEvidenceItem[];
+  reportSchema: JsonSchema | null;
   createdAt: string;
+}
+
+export type RunEvidenceRequirementState =
+  | "missing"
+  | "failed"
+  | "stale"
+  | "unknown"
+  | "adapter_mismatch";
+
+export interface RunEvidenceRequirementView {
+  id: string;
+  title: string;
+  required: boolean;
+  expectedTrustTier: "primary" | "trusted" | "unverified";
+  maxAgeMinutes: number | null;
+  expectedAdapterRef: import("./domain").EvidenceAdapterRef;
+  states: RunEvidenceRequirementState[];
+  outcome: "satisfied" | "allowed" | "data_insufficient" | "failed";
+  evidenceItemIds: string[];
+  violations: import("./domain").EvidenceQualityViolation[];
+}
+
+export interface RunEvidencePayload {
+  contractVersion: "schedio-run-evidence-v1";
+  runId: string;
+  automationId: string;
+  runStatus: RunStatus;
+  verification: "verified" | "legacy_unverified";
+  lineage: {
+    evidenceSnapshot: {
+      id: string;
+      capturedAt: string;
+      createdAt: string;
+    };
+    checkpointId: string;
+    runIntentId: string | null;
+    domainDefinition: {
+      id: string;
+      version: number;
+    };
+    packRef: DomainPackRef;
+    qualityPolicyRef: import("./domain").ExactQualityPolicyRef;
+  };
+  qualityDecision: import("./domain").EvidenceQualityDecision;
+  coverage: import("./domain").EvidenceCollectionCoverage;
+  requirements: RunEvidenceRequirementView[];
+  evidenceItems: ArtifactEvidenceItem[];
 }
 
 export interface ApiErrorPayload {

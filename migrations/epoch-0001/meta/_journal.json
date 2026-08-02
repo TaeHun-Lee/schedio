@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1785351000000,
+      "tag": "1000_epoch_0001_baseline",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1785352000000,
+      "tag": "1100_prompt_version_governance",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1785353000000,
+      "tag": "1101_publication_pipeline_lineage",
+      "breakpoints": true
+    }
+  ]
+}

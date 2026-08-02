@@ -1,0 +1,13 @@
+[Unit]
+Description=Run Schedio scheduler every wall-clock minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+RandomizedDelaySec=0
+Persistent=true
+Unit=schedio-scheduler.service
+
+[Install]
+WantedBy=timers.target
+

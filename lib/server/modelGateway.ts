@@ -5,11 +5,20 @@ import {
   parseStructuredResult,
 } from "@/lib/resultSchema";
 import { getRuntimeEnv } from "@/lib/server/runtimeEnv";
+import {
+  evaluatePinnedModelCostLimit,
+  MODEL_MAX_OUTPUT_TOKENS,
+  observeOpenAIModelUsage,
+  OPENAI_REQUESTED_SERVICE_TIER,
+  simulatorModelUsage,
+} from "@/lib/modelPricing";
+import type { ModelCostGateDecision } from "@/lib/modelPricing";
 import type {
+  ModelStructuredResult,
   ModelUsage,
-  StructuredResult,
 } from "@/types/automation";
-import type { JsonSchema, MemoryRecord } from "@/types/domain";
+import type { EvidenceItem, JsonSchema, MemoryRecord } from "@/types/domain";
+import type { ModelProfileRef } from "@/types/platform";
 
 export type ModelProvider = "openai" | "simulator";
 export type ModelErrorCode =
@@ -19,10 +28,13 @@ export type ModelErrorCode =
   | "MODEL_RATE_LIMITED"
   | "MODEL_TOKEN_LIMIT"
   | "MODEL_REFUSED"
-  | "EMPTY_MODEL_OUTPUT";
+  | "EMPTY_MODEL_OUTPUT"
+  | "MODEL_COST_POLICY_UNVERIFIED"
+  | "MODEL_PRICING_UNKNOWN"
+  | "MODEL_COST_LIMIT_EXCEEDED";
 
 export interface ModelExecutionResult {
-  structuredResult: StructuredResult;
+  structuredResult: ModelStructuredResult;
   rawOutput: string;
   provider: ModelProvider;
   model: string;
@@ -36,13 +48,42 @@ export class ModelGatewayError extends Error {
     message: string,
     readonly code: ModelErrorCode,
     readonly retryable: boolean,
+    readonly costGateDecision?: ModelCostGateDecision,
   ) {
     super(message);
     this.name = "ModelGatewayError";
   }
 }
 
+export function assertModelExecutionCost(input: {
+  compiledPrompt: string;
+  pinnedProfile?: ModelProfileRef;
+}) {
+  const decision = evaluatePinnedModelCostLimit({
+    profile: input.pinnedProfile,
+    compiledPrompt: input.compiledPrompt,
+  });
+  if (decision.status === "allowed") return decision;
+  const code: ModelErrorCode = decision.status === "pricing_unknown"
+    ? "MODEL_PRICING_UNKNOWN"
+    : decision.status === "limit_exceeded"
+      ? "MODEL_COST_LIMIT_EXCEEDED"
+      : "MODEL_COST_POLICY_UNVERIFIED";
+  throw new ModelGatewayError(
+    code === "MODEL_PRICING_UNKNOWN"
+      ? "Pinned model pricing is unknown"
+      : code === "MODEL_COST_LIMIT_EXCEEDED"
+        ? "Pinned model request exceeds the server cost limit"
+        : "Pinned model cost policy is missing or unverifiable",
+    code,
+    false,
+    decision,
+  );
+}
+
 interface ResponsePayload {
+  model?: unknown;
+  service_tier?: unknown;
   output_text?: unknown;
   output?: Array<{
     type?: unknown;
@@ -56,6 +97,9 @@ interface ResponsePayload {
     input_tokens?: unknown;
     output_tokens?: unknown;
     total_tokens?: unknown;
+    input_tokens_details?: {
+      cached_tokens?: unknown;
+    };
   };
 }
 
@@ -76,51 +120,28 @@ function extractOutput(payload: ResponsePayload) {
   return undefined;
 }
 
-function numberOrZero(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function usageFrom(payload: ResponsePayload): ModelUsage {
-  const inputTokens = numberOrZero(payload.usage?.input_tokens);
-  const outputTokens = numberOrZero(payload.usage?.output_tokens);
-  return {
-    inputTokens,
-    outputTokens,
-    totalTokens: numberOrZero(payload.usage?.total_tokens)
-      || inputTokens + outputTokens,
-    // Conservative configurable-model estimate: $2.50/M input,
-    // $10/M output, represented as integer micro-dollars.
-    estimatedCostMicros: Math.ceil(inputTokens * 2.5 + outputTokens * 10),
-  };
-}
-
-function emptyUsage(): ModelUsage {
-  return {
-    inputTokens: 0,
-    outputTokens: 0,
-    totalTokens: 0,
-    estimatedCostMicros: 0,
-  };
-}
-
 export async function executeModel(input: {
   compiledPrompt: string;
   memoryRecords: MemoryRecord[];
   memoryVersion: number;
+  evidenceItems?: EvidenceItem[];
   reportSchema?: JsonSchema;
-  configuredModel: string;
+  pinnedProfile?: ModelProfileRef;
   timeoutMs?: number;
 }): Promise<ModelExecutionResult> {
+  assertModelExecutionCost({
+    compiledPrompt: input.compiledPrompt,
+    pinnedProfile: input.pinnedProfile,
+  });
+  const profile = input.pinnedProfile!;
   const bindings = getRuntimeEnv();
   const apiKey = bindings.OPENAI_API_KEY?.trim();
-  const model = bindings.OPENAI_MODEL?.trim()
-    || input.configuredModel
-    || "gpt-5.6-sol";
+  const model = profile.model;
 
-  if (!apiKey) {
+  if (profile.provider === "simulator") {
     if (bindings.SCHEDIO_SIMULATOR_MODE !== "enabled") {
       throw new ModelGatewayError(
-        "OpenAI credentials are not configured",
+        "Pinned simulator model profile is unavailable",
         "MODEL_CREDENTIALS_MISSING",
         false,
       );
@@ -128,6 +149,8 @@ export async function executeModel(input: {
     const structuredResult = generateMockStructuredResult(
       input.memoryRecords,
       input.memoryVersion,
+      input.evidenceItems,
+      input.reportSchema,
     );
     return {
       structuredResult,
@@ -136,8 +159,15 @@ export async function executeModel(input: {
       model: "schedio-deterministic-v1",
       needsReview: false,
       normalizationStatus: "strict",
-      usage: emptyUsage(),
+      usage: simulatorModelUsage(profile),
     };
+  }
+  if (!apiKey) {
+    throw new ModelGatewayError(
+      "Pinned OpenAI model profile credentials are not configured",
+      "MODEL_CREDENTIALS_MISSING",
+      false,
+    );
   }
 
   const controller = new AbortController();
@@ -155,8 +185,9 @@ export async function executeModel(input: {
       },
       body: JSON.stringify({
         model,
+        service_tier: OPENAI_REQUESTED_SERVICE_TIER,
         input: input.compiledPrompt,
-        max_output_tokens: 8_000,
+        max_output_tokens: MODEL_MAX_OUTPUT_TOKENS,
         text: {
           format: {
             type: "json_schema",
@@ -213,14 +244,19 @@ export async function executeModel(input: {
     const valid = Boolean(normalized.value);
     return {
       structuredResult: valid
-        ? normalized.value as StructuredResult
+        ? normalized.value as ModelStructuredResult
         : createReviewRequiredResult(output.text),
       rawOutput: output.text,
       provider: "openai",
       model,
       needsReview: !valid,
       normalizationStatus: normalized.normalizationStatus,
-      usage: usageFrom(payload),
+      usage: observeOpenAIModelUsage({
+        profile,
+        actualModel: payload.model,
+        actualServiceTier: payload.service_tier,
+        usage: payload.usage,
+      }),
     };
   } catch (error) {
     if (error instanceof ModelGatewayError) throw error;

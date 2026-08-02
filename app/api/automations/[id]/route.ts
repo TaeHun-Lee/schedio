@@ -6,7 +6,10 @@ import {
 } from "@/lib/server/schedioRepository";
 import { deleteAutomationPermanently } from "@/lib/server/dataLifecycle";
 import { readJson, validateUpdateAutomation } from "@/lib/server/validation";
-import type { UpdateAutomationInput } from "@/types/automation";
+import type {
+  AutomationErasureConfirmationInput,
+  UpdateAutomationInput,
+} from "@/types/automation";
 
 export async function GET(
   request: Request,
@@ -40,13 +43,13 @@ export async function DELETE(
   return routeHandler(request, async () => {
     const actor = actorFromRequest(request);
     const { id } = await context.params;
-    const input = await readJson<{
-      expectedRevision: number;
-      confirmationName: string;
-    }>(request);
+    const input = await readJson<AutomationErasureConfirmationInput>(request);
     if (
       !Number.isInteger(input.expectedRevision)
       || typeof input.confirmationName !== "string"
+      || !input.previewGuard
+      || typeof input.previewGuard !== "object"
+      || Array.isArray(input.previewGuard)
     ) {
       throw new AppError(
         "VALIDATION_ERROR",

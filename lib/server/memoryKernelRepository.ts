@@ -16,8 +16,25 @@ import {
   memorySchemaVersions,
   memorySnapshots,
 } from "@/db/schema";
-import { listDomainPacks, resolveDomainPack } from "@/lib/domainRegistry";
-import { validateEvidenceRequirements } from "@/lib/evidenceFabric";
+import { listDomainPacks, resolveDomainPack, type DomainPack } from "@/lib/domainRegistry";
+import {
+  materializeEvidenceRequirementVersions,
+  validateCurrentEvidenceRequirements,
+  validateEvidenceRequirements,
+} from "@/lib/evidenceFabric";
+import {
+  DEFAULT_EVIDENCE_QUALITY_POLICY,
+  assertEvidenceQualityPolicy,
+  createEvidenceQualityPolicyIdentity,
+} from "@/lib/evidenceQuality";
+import {
+  DEFAULT_DECLARATIVE_PUBLICATION_POLICY,
+  assertDeclarativePublicationPolicy,
+  createDeclarativePublicationPolicyIdentity,
+  resolveHistoricalDeclarativePublicationPolicy,
+  snapshotDeclarativePublicationPolicy,
+} from "@/lib/declarativePublicationPolicy";
+import { publicationPipelineIdentity } from "@/lib/publicationEvaluator";
 import {
   adaptGenericFeedback,
   applyDeclarativeFeedbackMapping,
@@ -37,10 +54,15 @@ import {
   validateMemoryRecord,
   validateSchemaDefinition,
 } from "@/lib/memoryKernel";
+import {
+  applyMemoryPreviewContract,
+  defaultMemoryUiSchema,
+  validateMemoryUiSchema,
+} from "@/lib/memoryUiSchema";
 import type { RequestActor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
 import type {
-  CreateAutomationInput,
+  CreateAutomationDraftInput,
   ExecutionRun,
   FeedbackSubmission,
   LegacyMemoryEvent,
@@ -52,6 +74,9 @@ import type {
 import type {
   DeclarativeValidationRule,
   DomainDefinitionVersion,
+  DomainPublicationEvaluatorAuthority,
+  DomainPackRef,
+  EvidenceRequirement,
   JsonSchema,
   MemoryEvent,
   MemoryMutationOperation,
@@ -63,6 +88,28 @@ import type {
 
 function kernelId(prefix: string) {
   return `${prefix}-${crypto.randomUUID()}`;
+}
+
+function publicationEvaluatorAuthorityForPack(pack: DomainPack): DomainPublicationEvaluatorAuthority {
+  const packRef: DomainPackRef = {
+    id: pack.manifest.id,
+    version: pack.manifest.version,
+    contractVersion: pack.manifest.contractVersion,
+    implementationDigest: pack.manifest.implementationDigest,
+  };
+  return {
+    contractVersion: "schedio-domain-publication-evaluator-authority-v1",
+    packRef,
+    packEvaluatorRef: pack.publicationEvaluatorRef
+      ? structuredClone(pack.publicationEvaluatorRef)
+      : null,
+  };
+}
+
+export function projectPublicationEvaluatorAuthorityVerification(
+  authority: DomainPublicationEvaluatorAuthority | null | undefined,
+) {
+  return authority ? "current_verified" as const : "legacy_unverified" as const;
 }
 
 function proposalAuditStatement(input: {
@@ -101,6 +148,18 @@ function kernelError(error: unknown, fallback = "메모리 변경을 검증하�
     error instanceof Error ? error.message : fallback,
     400,
   );
+}
+
+function assertPublicationPolicy(value: unknown) {
+  try {
+    assertDeclarativePublicationPolicy(value);
+  } catch (error) {
+    throw new AppError(
+      "DECLARATIVE_PUBLICATION_POLICY_INVALID",
+      error instanceof Error ? error.message : "게시 정책이 올바르지 않습니다.",
+      400,
+    );
+  }
 }
 
 async function ownedAutomation(actor: RequestActor, automationId: string) {
@@ -172,9 +231,21 @@ export function mapDomainDefinitionVersion(
     description: row.description,
     memorySchemaVersion: row.memorySchemaVersion,
     reportSchema: row.reportSchemaJson ?? undefined,
+    memoryUiSchema: row.memoryUiSchemaJson ?? defaultMemoryUiSchema(),
     promptFragment: row.promptFragment ?? undefined,
     dataRequirements: row.dataRequirementsJson,
     evidenceRequirements: row.evidenceRequirementsJson,
+    evidenceQualityPolicy: row.evidenceQualityPolicyJson ?? DEFAULT_EVIDENCE_QUALITY_POLICY,
+    evidenceQualityPolicyDigest: row.evidenceQualityPolicyDigest ?? undefined,
+    evidenceQualityEvaluatorVersion: row.evidenceQualityEvaluatorVersion ?? undefined,
+    declarativePublicationPolicy: row.declarativePublicationPolicyJson
+      ?? DEFAULT_DECLARATIVE_PUBLICATION_POLICY,
+    declarativePublicationPolicyDigest: row.declarativePublicationPolicyDigest ?? undefined,
+    declarativePublicationEvaluatorVersion: row.declarativePublicationEvaluatorVersion ?? undefined,
+    publicationEvaluatorAuthority: row.publicationEvaluatorAuthorityJson ?? undefined,
+    publicationEvaluatorAuthorityVerification: projectPublicationEvaluatorAuthorityVerification(
+      row.publicationEvaluatorAuthorityJson,
+    ),
     validationRules: row.validationRulesJson,
     feedbackMappings: row.feedbackMappingsJson,
     previousVersionId: row.previousVersionId ?? undefined,
@@ -257,7 +328,7 @@ interface DraftKernel {
   snapshot: MemorySnapshot;
 }
 
-function requestedPack(input: CreateAutomationInput) {
+function requestedPack(input: CreateAutomationDraftInput) {
   const domain = input.domain;
   const packId = domain?.packId?.trim() || "generic";
   const descriptor = listDomainPacks().find((pack) => pack.id === packId);
@@ -273,12 +344,73 @@ function requestedPack(input: CreateAutomationInput) {
   return resolveDomainPack(packId);
 }
 
-export function draftInitialMemoryKernel(input: {
+function authoritativePredefinedEvidenceRequirements(
+  pack: DomainPack,
+  requested?: EvidenceRequirement[],
+) {
+  const authoritative = materializeEvidenceRequirementVersions(pack.evidenceRequirements);
+  if (!requested) return authoritative;
+  const requestedIssues = validateCurrentEvidenceRequirements(requested);
+  if (requestedIssues.length) {
+    throw new AppError("EVIDENCE_REQUIREMENT_INVALID", requestedIssues.join("\n"), 400);
+  }
+  if (requested.length !== authoritative.length) {
+    throw new AppError("PREDEFINED_EVIDENCE_REQUIREMENT_MISMATCH", "Predefined evidence requirements cannot be added or removed.", 400);
+  }
+  const byId = new Map(requested.map((item) => [item.id, item]));
+  return authoritative.map((base) => {
+    const candidate = byId.get(base.id);
+    if (!candidate || candidate.adapterId !== base.adapterId
+      || candidate.adapterVersion !== base.adapterVersion
+      || candidate.title !== base.title
+      || candidate.required !== base.required
+      || candidate.trustTier !== base.trustTier
+      || candidate.maxAgeMinutes !== base.maxAgeMinutes) {
+      throw new AppError(
+        "PREDEFINED_EVIDENCE_REQUIREMENT_MISMATCH",
+        `Predefined evidence identity, trust, required state, and freshness are immutable: ${base.id}`,
+        400,
+      );
+    }
+    return {
+      ...structuredClone(base),
+      ...(candidate.query === undefined ? {} : { query: candidate.query }),
+      ...(candidate.config === undefined ? {} : { config: structuredClone(candidate.config) }),
+    };
+  });
+}
+
+function resolveDefinitionPack(domain: Pick<DomainDefinitionVersion, "packId" | "packRef">) {
+  return domain.packRef.implementationDigest === "sha256:legacy"
+    ? resolveDomainPack(domain.packId)
+    : resolveDomainPack(domain.packRef);
+}
+
+function exactInstalledDefinitionPackRef(
+  domain: Pick<DomainDefinitionVersion, "packId" | "packRef">,
+): DomainPackRef {
+  let installedPack;
+  try {
+    installedPack = resolveDefinitionPack(domain);
+  } catch {
+    throw new AppError("DOMAIN_PACK_NOT_FOUND", "The exact Domain pack implementation is not installed.", 409);
+  }
+  return domain.packRef.implementationDigest === "sha256:legacy"
+    ? {
+        id: installedPack.manifest.id,
+        version: installedPack.manifest.version,
+        contractVersion: installedPack.manifest.contractVersion,
+        implementationDigest: installedPack.manifest.implementationDigest,
+      }
+    : domain.packRef;
+}
+
+export async function draftInitialMemoryKernel(input: {
   actor: RequestActor;
   automationId: string;
-  createInput: CreateAutomationInput;
+  createInput: CreateAutomationDraftInput;
   now: string;
-}): DraftKernel {
+}): Promise<DraftKernel> {
   const pack = requestedPack(input.createInput);
   const requested = input.createInput.domain;
   const kind = requested?.kind ?? "generic";
@@ -305,6 +437,17 @@ export function draftInitialMemoryKernel(input: {
       );
     }
   }
+  const memoryUiSchema = requested?.kind === "predefined"
+    ? pack.memoryUiSchema ?? defaultMemoryUiSchema()
+    : requested?.memoryUiSchema ?? pack.memoryUiSchema ?? defaultMemoryUiSchema();
+  const memoryUiSchemaIssues = validateMemoryUiSchema(memoryUiSchema);
+  if (memoryUiSchemaIssues.length) {
+    throw new AppError(
+      "MEMORY_UI_SCHEMA_INVALID",
+      memoryUiSchemaIssues.map((issue) => `${issue.path || "/"}: ${issue.message}`).join("\n"),
+      400,
+    );
+  }
   const validationRules = requested?.validationRules ?? [];
   const ruleDefinitionIssues = validateDeclarativeRuleDefinitions(validationRules);
   if (ruleDefinitionIssues.length) {
@@ -323,11 +466,28 @@ export function draftInitialMemoryKernel(input: {
       400,
     );
   }
-  const evidenceRequirements = requested?.evidenceRequirements ?? pack.evidenceRequirements;
+  const evidenceRequirements = requested?.kind === "predefined"
+    ? authoritativePredefinedEvidenceRequirements(pack, requested.evidenceRequirements)
+    : requested?.evidenceRequirements
+      ?? materializeEvidenceRequirementVersions(pack.evidenceRequirements);
   const evidenceRequirementIssues = validateEvidenceRequirements(evidenceRequirements);
   if (evidenceRequirementIssues.length) {
     throw new AppError("EVIDENCE_REQUIREMENT_INVALID", evidenceRequirementIssues.join("\n"), 400);
   }
+  const evidenceQualityPolicy = requested?.kind === "predefined"
+    ? pack.evidenceQualityPolicy
+    : requested?.evidenceQualityPolicy ?? pack.evidenceQualityPolicy;
+  assertEvidenceQualityPolicy(evidenceQualityPolicy);
+  const evidenceQualityIdentity = await createEvidenceQualityPolicyIdentity(evidenceQualityPolicy);
+  const declarativePublicationPolicy = requested?.kind === "predefined"
+    ? pack.declarativePublicationPolicy ?? DEFAULT_DECLARATIVE_PUBLICATION_POLICY
+    : requested?.declarativePublicationPolicy
+      ?? pack.declarativePublicationPolicy
+      ?? DEFAULT_DECLARATIVE_PUBLICATION_POLICY;
+  assertPublicationPolicy(declarativePublicationPolicy);
+  const declarativePublicationIdentity = await createDeclarativePublicationPolicyIdentity(
+    declarativePublicationPolicy,
+  );
   const schema: MemorySchemaVersion = {
     id: kernelId("memory-schema"),
     automationId: input.automationId,
@@ -356,11 +516,21 @@ export function draftInitialMemoryKernel(input: {
     reportSchema: requested?.kind === "predefined"
       ? pack.reportSchema
       : requested?.reportSchema ?? pack.reportSchema,
-    promptFragment: requested?.promptFragment?.trim() || undefined,
+    memoryUiSchema: structuredClone(memoryUiSchema),
+    promptFragment: requested?.kind === "predefined"
+      ? pack.promptFragment
+      : requested?.promptFragment?.trim() || pack.promptFragment || undefined,
     dataRequirements: [...new Set(requested?.kind === "predefined"
       ? [...pack.dataRequirements, ...(requested.dataRequirements ?? [])]
       : requested?.dataRequirements ?? pack.dataRequirements)],
     evidenceRequirements,
+    evidenceQualityPolicy: structuredClone(evidenceQualityPolicy),
+    evidenceQualityPolicyDigest: evidenceQualityIdentity.policyDigest,
+    evidenceQualityEvaluatorVersion: evidenceQualityIdentity.evaluatorVersion,
+    declarativePublicationPolicy: declarativePublicationIdentity.policy,
+    declarativePublicationPolicyDigest: declarativePublicationIdentity.policyDigest,
+    declarativePublicationEvaluatorVersion: declarativePublicationIdentity.evaluatorVersion,
+    publicationEvaluatorAuthority: publicationEvaluatorAuthorityForPack(pack),
     validationRules,
     feedbackMappings,
     createdById: input.actor.ownerId,
@@ -441,10 +611,14 @@ export function initialMemoryKernelStatements(
       `INSERT INTO domain_definition_versions (
         id, automation_id, version, kind, pack_id, pack_version,
         pack_contract_version, pack_implementation_digest, name, description,
-        memory_schema_version, report_schema_json, prompt_fragment,
-        data_requirements_json, evidence_requirements_json, validation_rules_json,
+        memory_schema_version, report_schema_json, memory_ui_schema_json, prompt_fragment,
+        data_requirements_json, evidence_requirements_json, evidence_quality_policy_json,
+        evidence_quality_policy_digest, evidence_quality_evaluator_version,
+        declarative_publication_policy_json, declarative_publication_policy_digest,
+        declarative_publication_evaluator_version, publication_evaluator_authority_json,
+        validation_rules_json,
         feedback_mappings_json, previous_version_id, created_by_id, created_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(
       draft.domain.id,
       draft.domain.automationId,
@@ -458,9 +632,17 @@ export function initialMemoryKernelStatements(
       draft.domain.description,
       draft.domain.memorySchemaVersion,
       draft.domain.reportSchema ? JSON.stringify(draft.domain.reportSchema) : null,
+      JSON.stringify(draft.domain.memoryUiSchema),
       draft.domain.promptFragment ?? null,
       JSON.stringify(draft.domain.dataRequirements),
       JSON.stringify(draft.domain.evidenceRequirements),
+      JSON.stringify(draft.domain.evidenceQualityPolicy),
+      draft.domain.evidenceQualityPolicyDigest,
+      draft.domain.evidenceQualityEvaluatorVersion,
+      JSON.stringify(draft.domain.declarativePublicationPolicy),
+      draft.domain.declarativePublicationPolicyDigest,
+      draft.domain.declarativePublicationEvaluatorVersion,
+      JSON.stringify(draft.domain.publicationEvaluatorAuthority),
       JSON.stringify(draft.domain.validationRules),
       JSON.stringify(draft.domain.feedbackMappings),
       null,
@@ -666,8 +848,11 @@ export async function loadMemoryKernel(
         name: "범용 자유형",
         description: "호환 기본 도메인",
         memorySchemaVersion: 1,
+        memoryUiSchema: defaultMemoryUiSchema(),
         dataRequirements: [],
         evidenceRequirements: [],
+        evidenceQualityPolicy: DEFAULT_EVIDENCE_QUALITY_POLICY,
+        declarativePublicationPolicy: DEFAULT_DECLARATIVE_PUBLICATION_POLICY,
         validationRules: [],
         feedbackMappings: [],
         createdById: automationRow.ownerId,
@@ -749,8 +934,9 @@ function reduceWithDefinition(input: {
   schemaVersion?: number;
   schemaJson?: JsonSchema;
   validationRules?: DeclarativeValidationRule[];
+  packRef?: import("@/types/domain").DomainPackRef;
 }) {
-  const pack = resolveDomainPack(input.automationRow.domainPackId);
+  const pack = resolveDomainPack(input.packRef ?? input.automationRow.domainPackId);
   const schema = input.schemaJson ?? input.schema.schema;
   let reduced;
   try {
@@ -809,8 +995,15 @@ export async function previewMemoryMutation(
     source: input.source ?? "user",
     runId: input.runId,
     validationRules: kernel.domainDefinition.validationRules,
+    packRef: kernel.domainDefinition.packRef,
   });
-  const preview = createMutationPreview(kernel.memoryRecords, reduced.records);
+  const preview = applyMemoryPreviewContract(
+    createMutationPreview(kernel.memoryRecords, reduced.records),
+    kernel.memoryRecords,
+    reduced.records,
+    input.expectedMemoryVersion,
+    kernel.domainDefinition.memoryUiSchema,
+  );
   preview.warnings.push(...reduced.warnings);
   if (preview.summary === "실질적인 변경 없음") {
     throw new AppError("NO_MEMORY_CHANGE", "적용할 메모리 변경이 없습니다.", 400);
@@ -884,8 +1077,9 @@ export async function previewRunFeedback(
     resultItemId,
     capturedAt: new Date().toISOString(),
     createKey: () => crypto.randomUUID(),
+    records: structuredClone(kernel.memoryRecords),
   };
-  const pack = resolveDomainPack(kernel.domainDefinition.packId);
+  const pack = resolveDefinitionPack(kernel.domainDefinition);
   let adapted;
   try {
     if (feedback.mode === "structured") {
@@ -963,8 +1157,15 @@ export async function persistResultSuggestionProposals(input: {
         source: "result_suggestion",
         runId: input.run.id,
         validationRules: input.domainDefinition.validationRules,
+        packRef: input.domainDefinition.packRef,
       });
-      const preview = createMutationPreview(input.memorySnapshot.records, reduced.records);
+      const preview = applyMemoryPreviewContract(
+        createMutationPreview(input.memorySnapshot.records, reduced.records),
+        input.memorySnapshot.records,
+        reduced.records,
+        input.run.memoryVersion,
+        input.domainDefinition.memoryUiSchema,
+      );
       preview.warnings.push(...reduced.warnings);
       if (preview.summary === "실질적인 변경 없음") continue;
       const proposal: MemoryMutationProposal = {
@@ -1032,7 +1233,10 @@ export async function persistResultSuggestionProposals(input: {
   return { proposals, failures };
 }
 
-function parseDomainInput(input: PreviewDomainChangeInput) {
+function parseDomainInput(
+  input: PreviewDomainChangeInput,
+  options?: { exactPackRef?: DomainPackRef; preserveDefinitionContract?: boolean },
+) {
   if (!(["generic", "user_defined", "predefined"] as string[]).includes(input.kind)) {
     throw new AppError("VALIDATION_ERROR", "도메인 제공 형태가 올바르지 않습니다.", 400);
   }
@@ -1040,7 +1244,16 @@ function parseDomainInput(input: PreviewDomainChangeInput) {
     throw new AppError("VALIDATION_ERROR", "메모리 스키마 모드가 올바르지 않습니다.", 400);
   }
   const packId = typeof input.packId === "string" ? input.packId.trim() : "";
-  const descriptor = listDomainPacks().find((pack) => pack.id === packId);
+  let pack;
+  try {
+    pack = options?.exactPackRef ? resolveDomainPack(options.exactPackRef) : resolveDomainPack(packId);
+  } catch {
+    throw new AppError("DOMAIN_PACK_NOT_FOUND", "The exact Domain pack implementation is not installed.", 409);
+  }
+  if (pack.id !== packId || pack.manifest.id !== packId) {
+    throw new AppError("DOMAIN_PACK_REF_MISMATCH", "The Domain pack ref does not match the requested pack.", 409);
+  }
+  const descriptor = options?.exactPackRef ? pack : listDomainPacks().find((candidate) => candidate.id === packId);
   if (input.kind === "predefined" && descriptor?.kind !== "predefined") {
     throw new AppError("DOMAIN_PACK_NOT_FOUND", "사전 정의 도메인 pack을 찾을 수 없습니다.", 400);
   }
@@ -1050,14 +1263,15 @@ function parseDomainInput(input: PreviewDomainChangeInput) {
   if (!descriptor && packId !== "generic") {
     throw new AppError("DOMAIN_PACK_NOT_FOUND", "도메인 pack을 찾을 수 없습니다.", 400);
   }
-  const pack = resolveDomainPack(packId);
-  const memorySchemaMode = input.kind === "predefined"
+  const memorySchemaMode = options?.preserveDefinitionContract
+    ? input.memorySchemaMode
+    : input.kind === "predefined"
     ? pack.memorySchema ? "json_schema" as const : "schemaless" as const
     : input.kind === "generic"
       ? "schemaless" as const
       : input.memorySchemaMode;
   const schema = memorySchemaMode === "json_schema"
-    ? input.kind === "predefined" ? pack.memorySchema : input.memorySchema
+    ? options?.preserveDefinitionContract ? input.memorySchema : input.kind === "predefined" ? pack.memorySchema : input.memorySchema
     : undefined;
   if (memorySchemaMode === "json_schema" && !schema) {
     throw new AppError("MEMORY_SCHEMA_REQUIRED", "JSON Schema가 필요합니다.", 400);
@@ -1072,12 +1286,27 @@ function parseDomainInput(input: PreviewDomainChangeInput) {
       );
     }
   }
-  const reportSchema = input.kind === "predefined" ? pack.reportSchema : input.reportSchema;
+  const reportSchema = options?.preserveDefinitionContract
+    ? input.reportSchema
+    : input.kind === "predefined" ? pack.reportSchema : input.reportSchema;
   if (reportSchema) {
     const issues = validateSchemaDefinition(reportSchema);
     if (issues.length) {
       throw new AppError("REPORT_SCHEMA_INVALID", "리포트 JSON Schema가 올바르지 않습니다.", 400);
     }
+  }
+  const memoryUiSchema = options?.preserveDefinitionContract
+    ? input.memoryUiSchema ?? defaultMemoryUiSchema()
+    : input.kind === "predefined"
+    ? pack.memoryUiSchema ?? defaultMemoryUiSchema()
+    : input.memoryUiSchema ?? defaultMemoryUiSchema();
+  const memoryUiSchemaIssues = validateMemoryUiSchema(memoryUiSchema);
+  if (memoryUiSchemaIssues.length) {
+    throw new AppError(
+      "MEMORY_UI_SCHEMA_INVALID",
+      memoryUiSchemaIssues.map((issue) => `${issue.path || "/"}: ${issue.message}`).join("\n"),
+      400,
+    );
   }
   const validationRules = Array.isArray(input.validationRules) ? input.validationRules : [];
   const ruleDefinitionIssues = validateDeclarativeRuleDefinitions(validationRules);
@@ -1101,9 +1330,13 @@ function parseDomainInput(input: PreviewDomainChangeInput) {
   if (!name || name.length > 120) throw new AppError("VALIDATION_ERROR", "도메인 이름은 1~120자여야 합니다.", 400);
   const description = typeof input.description === "string" ? input.description.trim() : "";
   if (description.length > 1_000) throw new AppError("VALIDATION_ERROR", "도메인 설명은 최대 1,000자입니다.", 400);
-  const promptFragment = typeof input.promptFragment === "string" ? input.promptFragment.trim() : "";
+  const promptFragment = input.kind === "predefined"
+    ? pack.promptFragment ?? ""
+    : typeof input.promptFragment === "string" ? input.promptFragment.trim() : pack.promptFragment ?? "";
   if (promptFragment.length > 8_000) throw new AppError("VALIDATION_ERROR", "도메인 프롬프트는 최대 8,000자입니다.", 400);
-  const rawRequirements = input.kind === "predefined"
+  const rawRequirements = options?.preserveDefinitionContract
+    ? input.dataRequirements ?? []
+    : input.kind === "predefined"
     ? [...pack.dataRequirements, ...(input.dataRequirements ?? [])]
     : input.dataRequirements ?? pack.dataRequirements;
   if (!Array.isArray(rawRequirements)) throw new AppError("VALIDATION_ERROR", "데이터 요구사항은 배열이어야 합니다.", 400);
@@ -1118,23 +1351,49 @@ function parseDomainInput(input: PreviewDomainChangeInput) {
   if (!changeReason || changeReason.length > 500) {
     throw new AppError("VALIDATION_ERROR", "변경 이유는 1~500자여야 합니다.", 400);
   }
-  const evidenceRequirements = input.evidenceRequirements ?? pack.evidenceRequirements;
-  const evidenceRequirementIssues = validateEvidenceRequirements(evidenceRequirements);
+  const evidenceRequirements = options?.preserveDefinitionContract
+    ? input.evidenceRequirements ?? pack.evidenceRequirements
+    : input.kind === "predefined"
+      ? authoritativePredefinedEvidenceRequirements(pack, input.evidenceRequirements)
+      : input.evidenceRequirements ?? pack.evidenceRequirements;
+  const materializedEvidenceRequirements = input.evidenceRequirements === undefined
+    ? materializeEvidenceRequirementVersions(evidenceRequirements)
+    : evidenceRequirements;
+  const evidenceRequirementIssues = input.evidenceRequirements === undefined
+    ? validateEvidenceRequirements(materializedEvidenceRequirements)
+    : validateCurrentEvidenceRequirements(materializedEvidenceRequirements);
   if (evidenceRequirementIssues.length) {
     throw new AppError("EVIDENCE_REQUIREMENT_INVALID", evidenceRequirementIssues.join("\n"), 400);
   }
+  const evidenceQualityPolicy = options?.preserveDefinitionContract
+    ? input.evidenceQualityPolicy ?? pack.evidenceQualityPolicy
+    : input.kind === "predefined"
+    ? pack.evidenceQualityPolicy
+    : input.evidenceQualityPolicy ?? pack.evidenceQualityPolicy;
+  assertEvidenceQualityPolicy(evidenceQualityPolicy);
+  const declarativePublicationPolicy = options?.preserveDefinitionContract
+    ? input.declarativePublicationPolicy ?? DEFAULT_DECLARATIVE_PUBLICATION_POLICY
+    : input.kind === "predefined"
+      ? pack.declarativePublicationPolicy ?? DEFAULT_DECLARATIVE_PUBLICATION_POLICY
+      : input.declarativePublicationPolicy
+        ?? pack.declarativePublicationPolicy
+        ?? DEFAULT_DECLARATIVE_PUBLICATION_POLICY;
+  assertPublicationPolicy(declarativePublicationPolicy);
   return {
     pack,
     schema,
     memorySchemaMode,
     reportSchema,
+    memoryUiSchema: structuredClone(memoryUiSchema),
     name,
-    description: description || pack.description,
+    description: options?.preserveDefinitionContract ? description : description || pack.description,
     promptFragment: promptFragment || undefined,
     dataRequirements,
     validationRules,
     feedbackMappings,
-    evidenceRequirements,
+    evidenceRequirements: materializedEvidenceRequirements,
+    evidenceQualityPolicy: structuredClone(evidenceQualityPolicy),
+    declarativePublicationPolicy: snapshotDeclarativePublicationPolicy(declarativePublicationPolicy),
     changeReason,
   };
 }
@@ -1143,6 +1402,7 @@ export async function previewDomainChange(
   actor: RequestActor,
   automationId: string,
   input: PreviewDomainChangeInput,
+  options?: { exactPackRef?: DomainPackRef; preserveDefinitionContract?: boolean },
 ) {
   const automationRow = await ownedAutomation(actor, automationId);
   validateExpectedVersions(automationRow, input);
@@ -1151,6 +1411,7 @@ export async function previewDomainChange(
     schema,
     memorySchemaMode,
     reportSchema,
+    memoryUiSchema,
     name,
     description,
     promptFragment,
@@ -1158,8 +1419,14 @@ export async function previewDomainChange(
     validationRules,
     feedbackMappings,
     evidenceRequirements,
+    evidenceQualityPolicy,
+    declarativePublicationPolicy,
     changeReason,
-  } = parseDomainInput(input);
+  } = parseDomainInput(input, options);
+  const evidenceQualityIdentity = await createEvidenceQualityPolicyIdentity(evidenceQualityPolicy);
+  const declarativePublicationIdentity = await createDeclarativePublicationPolicyIdentity(
+    declarativePublicationPolicy,
+  );
   const kernel = await loadMemoryKernel(automationRow);
   const now = new Date().toISOString();
   const schemaChanged = kernel.memorySchema.mode !== memorySchemaMode
@@ -1178,6 +1445,12 @@ export async function previewDomainChange(
       now,
       source: "user",
       validationRules,
+      packRef: {
+        id: pack.manifest.id,
+        version: pack.manifest.version,
+        contractVersion: pack.manifest.contractVersion,
+        implementationDigest: pack.manifest.implementationDigest,
+      },
     });
   } catch (error) {
     throw new AppError(
@@ -1195,7 +1468,13 @@ export async function previewDomainChange(
         updatedAt: now,
       }))
     : reduced.records;
-  const preview = createMutationPreview(kernel.memoryRecords, records);
+  const preview = applyMemoryPreviewContract(
+    createMutationPreview(kernel.memoryRecords, records),
+    kernel.memoryRecords,
+    records,
+    input.expectedMemoryVersion,
+    memoryUiSchema,
+  );
   preview.warnings.push(...reduced.warnings);
   preview.summary = `도메인 정의 v${automationRow.domainDefinitionVersion + 1}${schemaChanged ? ` · 메모리 스키마 v${nextSchemaVersion} 생성` : " · 메모리 스키마 유지"} · ${preview.summary}`;
   const proposal: MemoryMutationProposal = {
@@ -1221,9 +1500,16 @@ export async function previewDomainChange(
       description,
       memorySchemaVersion: nextSchemaVersion,
       reportSchema,
+      memoryUiSchema,
       promptFragment,
       dataRequirements,
       evidenceRequirements,
+      evidenceQualityPolicy,
+      evidenceQualityPolicyDigest: evidenceQualityIdentity.policyDigest,
+      evidenceQualityEvaluatorVersion: evidenceQualityIdentity.evaluatorVersion,
+      declarativePublicationPolicy: declarativePublicationIdentity.policy,
+      declarativePublicationPolicyDigest: declarativePublicationIdentity.policyDigest,
+      declarativePublicationEvaluatorVersion: declarativePublicationIdentity.evaluatorVersion,
       validationRules,
       feedbackMappings,
       memorySchemaMode,
@@ -1465,6 +1751,7 @@ async function approveRecordProposal(input: {
     source: input.proposal.source,
     runId: input.proposal.runId,
     validationRules: kernel.domainDefinition.validationRules,
+    packRef: kernel.domainDefinition.packRef,
   });
   const d1 = getD1();
   const statements = mutationStatements({
@@ -1480,18 +1767,21 @@ async function approveRecordProposal(input: {
   });
   statements.push(d1.prepare(
     `UPDATE automations
-     SET memory_version = ?, revision = revision + 1, updated_at = ?
-     WHERE id = ? AND owner_id = ? AND workspace_id = ?
-       AND revision = ? AND memory_version = ? AND memory_schema_version = ?`,
+     SET memory_version = CASE
+       WHEN owner_id = ? AND workspace_id = ?
+        AND revision = ? AND memory_version = ? AND memory_schema_version = ?
+       THEN ? ELSE NULL END,
+       revision = revision + 1, updated_at = ?
+     WHERE id = ?`,
   ).bind(
-    input.automationRow.memoryVersion + 1,
-    now,
-    input.automationRow.id,
     input.actor.ownerId,
     input.actor.workspaceId,
     input.proposal.expectedRevision,
     input.proposal.expectedMemoryVersion,
     input.proposal.expectedSchemaVersion,
+    input.automationRow.memoryVersion + 1,
+    now,
+    input.automationRow.id,
   ));
   await d1.batch(statements);
 }
@@ -1508,6 +1798,26 @@ async function approveDomainProposal(input: {
   const nextSchemaVersion = proposed.memorySchemaVersion;
   const schemaChanged = nextSchemaVersion !== input.automationRow.memorySchemaVersion;
   const nextDomainVersion = input.automationRow.domainDefinitionVersion + 1;
+  const evidenceQualityIdentity = await createEvidenceQualityPolicyIdentity(
+    proposed.evidenceQualityPolicy,
+  );
+  const declarativePublicationIdentity = await createDeclarativePublicationPolicyIdentity(
+    proposed.declarativePublicationPolicy,
+  );
+  let installedPack: DomainPack;
+  try {
+    installedPack = resolveDomainPack(proposed.packRef);
+  } catch {
+    throw new AppError("DOMAIN_PACK_NOT_FOUND", "The exact Domain pack implementation is not installed.", 409);
+  }
+  if (proposed.declarativePublicationPolicyDigest !== declarativePublicationIdentity.policyDigest
+    || proposed.declarativePublicationEvaluatorVersion !== declarativePublicationIdentity.evaluatorVersion) {
+    throw new AppError(
+      "DECLARATIVE_PUBLICATION_POLICY_IDENTITY_MISMATCH",
+      "The proposed publication policy identity does not match its declarative contract.",
+      409,
+    );
+  }
   const nextSchema: MemorySchemaVersion = {
     id: kernelId("memory-schema"),
     automationId: input.automationRow.id,
@@ -1530,9 +1840,17 @@ async function approveDomainProposal(input: {
     description: proposed.description,
     memorySchemaVersion: nextSchemaVersion,
     reportSchema: proposed.reportSchema,
+    memoryUiSchema: proposed.memoryUiSchema,
     promptFragment: proposed.promptFragment,
     dataRequirements: proposed.dataRequirements,
     evidenceRequirements: proposed.evidenceRequirements,
+    evidenceQualityPolicy: proposed.evidenceQualityPolicy,
+    evidenceQualityPolicyDigest: evidenceQualityIdentity.policyDigest,
+    evidenceQualityEvaluatorVersion: evidenceQualityIdentity.evaluatorVersion,
+    declarativePublicationPolicy: declarativePublicationIdentity.policy,
+    declarativePublicationPolicyDigest: declarativePublicationIdentity.policyDigest,
+    declarativePublicationEvaluatorVersion: declarativePublicationIdentity.evaluatorVersion,
+    publicationEvaluatorAuthority: publicationEvaluatorAuthorityForPack(installedPack),
     validationRules: proposed.validationRules,
     feedbackMappings: proposed.feedbackMappings,
     previousVersionId: kernel.domainDefinition.id,
@@ -1550,6 +1868,7 @@ async function approveDomainProposal(input: {
     now,
     source: "user",
     validationRules: proposed.validationRules,
+    packRef: proposed.packRef,
   });
   const records = schemaChanged
     ? reduced.records.map((record) => ({
@@ -1561,7 +1880,9 @@ async function approveDomainProposal(input: {
       }))
     : reduced.records;
   const d1 = getD1();
-  const changesMemory = schemaChanged || input.proposal.operations.length > 0;
+  // Every immutable DomainDefinition version needs a matching immutable snapshot,
+  // even when its policy-only approval leaves the record bytes unchanged.
+  const changesMemory = true;
   const domainEventId = kernelId("memory-event");
   const statements = changesMemory
     ? mutationStatements({
@@ -1601,10 +1922,14 @@ async function approveDomainProposal(input: {
       `INSERT INTO domain_definition_versions (
         id, automation_id, version, kind, pack_id, pack_version,
         pack_contract_version, pack_implementation_digest, name, description,
-        memory_schema_version, report_schema_json, prompt_fragment,
-        data_requirements_json, evidence_requirements_json, validation_rules_json,
+        memory_schema_version, report_schema_json, memory_ui_schema_json, prompt_fragment,
+        data_requirements_json, evidence_requirements_json, evidence_quality_policy_json,
+        evidence_quality_policy_digest, evidence_quality_evaluator_version,
+        declarative_publication_policy_json, declarative_publication_policy_digest,
+        declarative_publication_evaluator_version, publication_evaluator_authority_json,
+        validation_rules_json,
         feedback_mappings_json, previous_version_id, created_by_id, created_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(
       nextDomain.id,
       nextDomain.automationId,
@@ -1618,9 +1943,17 @@ async function approveDomainProposal(input: {
       nextDomain.description,
       nextDomain.memorySchemaVersion,
       nextDomain.reportSchema ? JSON.stringify(nextDomain.reportSchema) : null,
+      JSON.stringify(nextDomain.memoryUiSchema),
       nextDomain.promptFragment ?? null,
       JSON.stringify(nextDomain.dataRequirements),
       JSON.stringify(nextDomain.evidenceRequirements),
+      JSON.stringify(nextDomain.evidenceQualityPolicy),
+      nextDomain.evidenceQualityPolicyDigest,
+      nextDomain.evidenceQualityEvaluatorVersion,
+      JSON.stringify(nextDomain.declarativePublicationPolicy),
+      nextDomain.declarativePublicationPolicyDigest,
+      nextDomain.declarativePublicationEvaluatorVersion,
+      JSON.stringify(nextDomain.publicationEvaluatorAuthority),
       JSON.stringify(nextDomain.validationRules),
       JSON.stringify(nextDomain.feedbackMappings),
       nextDomain.previousVersionId ?? null,
@@ -1695,21 +2028,24 @@ async function approveDomainProposal(input: {
   statements.push(d1.prepare(
     `UPDATE automations SET
       domain_pack_id = ?, domain_definition_version = ?, memory_schema_version = ?,
-      memory_version = ?, revision = revision + 1, updated_at = ?
-     WHERE id = ? AND owner_id = ? AND workspace_id = ?
-       AND revision = ? AND memory_version = ? AND memory_schema_version = ?`,
+      memory_version = CASE
+        WHEN owner_id = ? AND workspace_id = ?
+         AND revision = ? AND memory_version = ? AND memory_schema_version = ?
+        THEN ? ELSE NULL END,
+      revision = revision + 1, updated_at = ?
+     WHERE id = ?`,
   ).bind(
     nextDomain.packId,
     nextDomainVersion,
     nextSchemaVersion,
-    input.automationRow.memoryVersion + (changesMemory ? 1 : 0),
-    now,
-    input.automationRow.id,
     input.actor.ownerId,
     input.actor.workspaceId,
     input.proposal.expectedRevision,
     input.proposal.expectedMemoryVersion,
     input.proposal.expectedSchemaVersion,
+    input.automationRow.memoryVersion + (changesMemory ? 1 : 0),
+    now,
+    input.automationRow.id,
   ));
   await d1.batch(statements);
 }
@@ -1746,7 +2082,8 @@ export async function approveMemoryMutation(
        SET status = 'conflicted', conflict_reason = ?, resolved_at = ?
        WHERE id = ? AND automation_id = ? AND status = 'applying'`,
     ).bind(reason, new Date().toISOString(), proposalId, automationId).run();
-    throw error;
+    if (error instanceof AppError) throw error;
+    throw new AppError("MEMORY_APPROVAL_CONFLICT", reason, 409, true);
   }
   const rows = await getDb().select().from(memoryMutationProposals)
     .where(eq(memoryMutationProposals.id, proposalId)).limit(1);
@@ -1814,6 +2151,7 @@ export async function rebaseMemoryMutation(
     expectedSchemaVersion: current.automationRow.memorySchemaVersion,
   };
   const proposed = current.proposal.proposedDomainDefinition;
+  const exactPackRef = proposed ? exactInstalledDefinitionPackRef(proposed) : undefined;
   const replacement = proposed
     ? await previewDomainChange(actor, automationId, {
         ...expected,
@@ -1824,12 +2162,19 @@ export async function rebaseMemoryMutation(
         memorySchemaMode: proposed.memorySchemaMode,
         memorySchema: proposed.memorySchema,
         reportSchema: proposed.reportSchema,
+        memoryUiSchema: proposed.memoryUiSchema,
         promptFragment: proposed.promptFragment,
         dataRequirements: proposed.dataRequirements,
         evidenceRequirements: proposed.evidenceRequirements,
+        evidenceQualityPolicy: proposed.evidenceQualityPolicy,
+        declarativePublicationPolicy: proposed.declarativePublicationPolicy,
         validationRules: proposed.validationRules,
+        feedbackMappings: proposed.feedbackMappings,
         migrationOperations: current.proposal.operations,
         changeReason: `Rebase: ${proposed.changeReason}`,
+      }, {
+        exactPackRef,
+        preserveDefinitionContract: true,
       })
     : await previewMemoryMutation(actor, automationId, {
         ...expected,
@@ -1969,16 +2314,35 @@ export async function previewMemoryRestore(
     const historicalDomain = mapDomainDefinitionVersion(domainRows[0]);
     let installedPack;
     try {
-      installedPack = resolveDomainPack(historicalDomain.packId);
+      installedPack = resolveDefinitionPack(historicalDomain);
     } catch {
       throw new AppError("DOMAIN_PACK_NOT_FOUND", "과거 체크포인트에 고정된 Domain pack을 사용할 수 없습니다.", 409);
     }
-    if (
+    if (historicalDomain.packRef.implementationDigest !== "sha256:legacy" && (
       historicalDomain.packRef.version !== installedPack.manifest.version
       || historicalDomain.packRef.contractVersion !== installedPack.manifest.contractVersion
       || historicalDomain.packRef.implementationDigest !== installedPack.manifest.implementationDigest
-    ) {
+    )) {
       throw new AppError("DOMAIN_PACK_VERSION_UNAVAILABLE", "과거 체크포인트와 정확히 일치하는 Domain pack 버전이 없습니다.", 409);
+    }
+    let historicalPublicationContract;
+    try {
+      historicalPublicationContract = await resolveHistoricalDeclarativePublicationPolicy({
+        domainDefinitionVersionId: domainRows[0].id,
+        domainDefinitionVersion: domainRows[0].version,
+        policy: domainRows[0].declarativePublicationPolicyJson,
+        storedPolicyDigest: domainRows[0].declarativePublicationPolicyDigest,
+        storedEvaluatorVersion: domainRows[0].declarativePublicationEvaluatorVersion,
+      });
+      publicationPipelineIdentity(installedPack, historicalPublicationContract.policyRef);
+    } catch (error) {
+      throw new AppError(
+        "DECLARATIVE_PUBLICATION_POLICY_IDENTITY_MISMATCH",
+        error instanceof Error
+          ? error.message
+          : "Historical declarative publication policy identity is unavailable.",
+        409,
+      );
     }
     return previewDomainChange(actor, automationId, {
       expectedRevision: input.expectedRevision,
@@ -1994,9 +2358,23 @@ export async function previewMemoryRestore(
       promptFragment: historicalDomain.promptFragment,
       dataRequirements: historicalDomain.dataRequirements,
       evidenceRequirements: historicalDomain.evidenceRequirements,
+      evidenceQualityPolicy: historicalDomain.evidenceQualityPolicy,
+      declarativePublicationPolicy: historicalPublicationContract.policy,
       validationRules: historicalDomain.validationRules,
+      feedbackMappings: historicalDomain.feedbackMappings,
+      memoryUiSchema: historicalDomain.memoryUiSchema,
       migrationOperations: operations,
       changeReason: `전체 체크포인트 복원: Memory v${source.version} / Domain v${source.domainDefinitionVersion} / Schema v${source.schemaVersion}`,
+    }, {
+      exactPackRef: historicalDomain.packRef.implementationDigest === "sha256:legacy"
+        ? {
+            id: installedPack.manifest.id,
+            version: installedPack.manifest.version,
+            contractVersion: installedPack.manifest.contractVersion,
+            implementationDigest: installedPack.manifest.implementationDigest,
+          }
+        : historicalDomain.packRef,
+      preserveDefinitionContract: true,
     });
   }
   return previewMemoryMutation(actor, automationId, {

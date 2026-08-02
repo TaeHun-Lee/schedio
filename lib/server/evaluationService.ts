@@ -2,38 +2,36 @@ import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { evaluationRuns, evaluationSuites, memoryMutationProposals } from "@/db/schema";
 import { runNow } from "@/lib/server/executionService";
+import { sanitizeCallerVariables } from "@/lib/server/inputAdapters";
 import { ownedEvaluationSuite } from "@/lib/server/platformRepository";
 import type { RequestActor } from "@/lib/server/auth";
+import {
+  aggregateEvaluationMetrics,
+  evaluationCitationDrift,
+  evaluationCostDrift,
+  projectEvaluationUsage,
+  type EvaluationFixtureMetric,
+} from "@/lib/evaluationMetrics";
+import type { JsonValue } from "@/types/domain";
 
 export const HARNESS_EVALUATOR_VERSION = "schedio-evaluation-harness-v1";
 
-type FixtureMetric = Record<string, string | number | boolean | null>;
-
-function fixtureMetrics(value: unknown): FixtureMetric[] {
-  if (Array.isArray(value)) return value as FixtureMetric[];
+function fixtureMetrics(value: unknown): EvaluationFixtureMetric[] {
+  if (Array.isArray(value)) return value as EvaluationFixtureMetric[];
   if (value && typeof value === "object" && "fixtures" in value && Array.isArray(value.fixtures)) {
-    return value.fixtures as FixtureMetric[];
+    return value.fixtures as EvaluationFixtureMetric[];
   }
   return [];
 }
 
-function aggregate(results: FixtureMetric[]) {
-  const count = Math.max(results.length, 1);
-  const numericAverage = (key: string) => results.reduce(
-    (total, item) => total + (typeof item[key] === "number" ? item[key] : 0),
-    0,
-  ) / count;
-  return {
-    schemaSuccessRate: results.filter((item) => item.schemaSuccess === true).length / count,
-    citationCoverage: numericAverage("citationCoverage"),
-    latencyMs: numericAverage("latencyMs"),
-    proposalValidityRate: results.filter((item) => item.proposalValidity === true).length / count,
-    estimatedCostMicros: numericAverage("estimatedCostMicros"),
-  };
-}
-
 export async function runEvaluationSuite(actor: RequestActor, suiteId: string) {
   const target = await ownedEvaluationSuite(actor, suiteId);
+  // Historical/direct-SQL suite payloads are revalidated before the first
+  // evaluation_run, RunIntent, or execution_run write.
+  const fixtures = target.suite.fixturesJson.map((fixture) => ({
+    ...fixture,
+    variables: sanitizeCallerVariables(fixture.variables),
+  }));
   const evaluationRunId = `evaluation-run-${crypto.randomUUID()}`;
   const startedAt = new Date().toISOString();
   await getDb().insert(evaluationRuns).values({
@@ -59,17 +57,21 @@ export async function runEvaluationSuite(actor: RequestActor, suiteId: string) {
       .orderBy(desc(evaluationRuns.startedAt))
       .limit(1);
     const baseline = baselineRows[0]?.run;
-    const results: FixtureMetric[] = [];
+    const results: EvaluationFixtureMetric[] = [];
     let regressionCount = 0;
-    for (const fixture of target.suite.fixturesJson) {
+    for (const fixture of fixtures) {
       const run = await runNow(
         actor,
         target.automation.id,
         fixture.variables,
         `evaluation:${evaluationRunId}:${fixture.id}`,
       );
-      const schemaSuccess = run.artifact?.validationSummary?.schemaValid ?? false;
-      const citationCoverage = run.artifact?.validationSummary?.citationCoverage ?? 0;
+      const validationSummary = run.artifact?.validationSummary;
+      const schemaSuccess = validationSummary?.schemaValid ?? false;
+      const citationState = validationSummary?.citationState ?? null;
+      const citationCoverage = validationSummary?.citationCoverage ?? null;
+      const claimCount = validationSummary?.claimCount ?? null;
+      const citedClaimCount = validationSummary?.citedClaimCount ?? null;
       const latencyMs = run.durationMs ?? 0;
       const persistedProposals = await getDb().select().from(memoryMutationProposals).where(and(
         eq(memoryMutationProposals.runId, run.id),
@@ -84,7 +86,10 @@ export async function runEvaluationSuite(actor: RequestActor, suiteId: string) {
         ));
       const failures: string[] = [];
       if (fixture.expected.schemaMustPass && !schemaSuccess) failures.push("schema");
-      if (fixture.expected.minimumCitationCoverage !== undefined && citationCoverage < fixture.expected.minimumCitationCoverage) failures.push("citation_coverage");
+      if (
+        fixture.expected.minimumCitationCoverage !== undefined
+        && (citationCoverage === null || citationCoverage < fixture.expected.minimumCitationCoverage)
+      ) failures.push("citation_coverage");
       if (fixture.expected.maximumLatencyMs !== undefined && latencyMs > fixture.expected.maximumLatencyMs) failures.push("latency");
       regressionCount += failures.length ? 1 : 0;
       results.push({
@@ -93,11 +98,12 @@ export async function runEvaluationSuite(actor: RequestActor, suiteId: string) {
         passed: failures.length === 0,
         failures: failures.join(","),
         schemaSuccess,
+        citationState,
         citationCoverage,
+        claimCount,
+        citedClaimCount,
         latencyMs,
-        inputTokens: run.usage?.inputTokens ?? 0,
-        outputTokens: run.usage?.outputTokens ?? 0,
-        estimatedCostMicros: run.usage?.estimatedCostMicros ?? 0,
+        ...projectEvaluationUsage(run.usage),
         proposalValidity,
         persistedProposalCount: persistedProposals.length,
         promptVersion: run.promptVersion,
@@ -109,9 +115,11 @@ export async function runEvaluationSuite(actor: RequestActor, suiteId: string) {
         resultValidatorVersion: run.artifact?.validationSummary?.validatorVersion ?? null,
       });
     }
-    const currentMetrics = aggregate(results);
+    const currentMetrics = aggregateEvaluationMetrics(results);
     const baselineFixtures = fixtureMetrics(baseline?.resultsJson);
-    const baselineMetrics = baselineFixtures.length ? aggregate(baselineFixtures) : undefined;
+    const baselineMetrics = baselineFixtures.length
+      ? aggregateEvaluationMetrics(baselineFixtures)
+      : undefined;
     const currentConfiguration = results[0] ?? {};
     const baselineConfiguration = baselineFixtures[0] ?? {};
     const comparison = {
@@ -127,16 +135,22 @@ export async function runEvaluationSuite(actor: RequestActor, suiteId: string) {
       baselineMetrics: baselineMetrics ?? null,
       drift: baselineMetrics ? {
         schemaSuccessRate: currentMetrics.schemaSuccessRate - baselineMetrics.schemaSuccessRate,
-        citationCoverage: currentMetrics.citationCoverage - baselineMetrics.citationCoverage,
+        citationCoverage: evaluationCitationDrift(
+          currentMetrics.citationCoverage,
+          baselineMetrics.citationCoverage,
+        ),
         latencyMs: currentMetrics.latencyMs - baselineMetrics.latencyMs,
         proposalValidityRate: currentMetrics.proposalValidityRate - baselineMetrics.proposalValidityRate,
-        estimatedCostMicros: currentMetrics.estimatedCostMicros - baselineMetrics.estimatedCostMicros,
+        estimatedCostMicros: evaluationCostDrift(
+          currentMetrics.estimatedCostMicros,
+          baselineMetrics.estimatedCostMicros,
+        ),
       } : null,
     };
     const completedAt = new Date().toISOString();
     await getDb().update(evaluationRuns).set({
       status: "completed",
-      resultsJson: { fixtures: results, comparison },
+      resultsJson: { fixtures: results, comparison } as unknown as JsonValue,
       regressionCount,
       completedAt,
     }).where(eq(evaluationRuns.id, evaluationRunId));

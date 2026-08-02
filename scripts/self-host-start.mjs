@@ -1,9 +1,18 @@
 import { register } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { resolveActiveDatabasePath } from "./self-host-state.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-process.env.SCHEDIO_SQLITE_PATH ||= path.join(root, ".schedio-selfhost", "schedio.sqlite3");
+const stateDirectory = path.resolve(
+  process.env.SCHEDIO_SELFHOST_STATE_DIR || path.join(root, ".schedio-selfhost"),
+);
+const pointerPath = path.join(stateDirectory, "active-database.json");
+process.env.SCHEDIO_SQLITE_PATH = resolveActiveDatabasePath({
+  stateDirectory,
+  pointerPath,
+  fallbackDatabasePath: process.env.SCHEDIO_SQLITE_PATH || path.join(stateDirectory, "schedio.sqlite3"),
+});
 process.env.SCHEDIO_ARTIFACT_DIR ||= path.join(root, ".schedio-selfhost", "artifacts");
 
 register("./node-cloudflare-loader.mjs", import.meta.url);

@@ -22,7 +22,7 @@ const localBindingConfig = {
           database_id: SITE_CREATOR_PLACEHOLDER_DATABASE_ID,
           // The Cloudflare Vite plugin rewrites this project-root-relative
           // directory for the generated Wrangler config in dist/server.
-          migrations_dir: "drizzle",
+          migrations_dir: "migrations/epoch-0002/forward",
         },
       ]
     : [],

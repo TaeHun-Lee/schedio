@@ -1,8 +1,9 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
-import { schedulerTick } from "@/lib/server/executionService";
+import { observedSchedulerTick } from "@/lib/server/executionService";
 import { processDataLifecycleJobs, runRetentionSweep } from "@/lib/server/dataLifecycle";
+import { assertTrustedCloudflareSchedulerTick } from "@/lib/schedulerHeartbeat";
 
 interface Env {
   ASSETS: Fetcher;
@@ -56,20 +57,27 @@ const worker = {
     ctx: ExecutionContext,
   ) {
     const scheduledAt = new Date(controller.scheduledTime);
+    const attempt = {
+      scheduledAt: scheduledAt.toISOString(),
+      runtime: "cloudflare_scheduled" as const,
+      driverId: "cloudflare-cron-v1",
+    };
+    assertTrustedCloudflareSchedulerTick(attempt);
     ctx.waitUntil(
       Promise.all([
-        schedulerTick(scheduledAt.toISOString()),
+        observedSchedulerTick(attempt),
         processDataLifecycleJobs(scheduledAt.toISOString()),
         scheduledAt.getUTCHours() === 3 && scheduledAt.getUTCMinutes() === 0
           ? runRetentionSweep(scheduledAt)
           : Promise.resolve(undefined),
       ])
-        .then(([result, dataLifecycle, retention]) => {
+        .then(([tick, dataLifecycle, retention]) => {
           console.log(JSON.stringify({
             level: "info",
             event: "scheduler_tick",
             cron: controller.cron,
-            ...result,
+            observationId: tick.observation.id,
+            ...tick.counts,
             dataLifecycle,
             retention,
           }));

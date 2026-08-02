@@ -61,7 +61,8 @@ npm run test:security
 - 프로젝트 skill: [`docs/ai/skills/schedio-engineering/SKILL.md`](./docs/ai/skills/schedio-engineering/SKILL.md)
 - 도메인 타입: `types/automation.ts`
 - 범용 도메인·메모리 타입: `types/domain.ts`, `types/platform.ts`
-- D1 스키마와 마이그레이션: `db/schema.ts`, `drizzle/`
+- D1 스키마와 현재 epoch migration: `db/schema.ts`, `migrations/manifests/epoch-0001.json`, `migrations/epoch-0001/`
+- 봉인된 legacy migration archive: `drizzle/` (`db:apply` 대상으로 직접 사용하지 않음)
 - 실행 파이프라인: `lib/server/executionService.ts`
 - 메모리 커널·도메인 registry: `lib/memoryKernel.ts`, `lib/domainRegistry.ts`
 - Evidence·평가: `lib/evidenceFabric.ts`, `lib/resultEvaluator.ts`

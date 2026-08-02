@@ -1,13 +1,23 @@
 import { AppError } from "@/lib/server/errors";
 import { validateScheduleDefinition } from "@/lib/schedule";
+import { canonicalizeCalendarProviderReference } from "@/lib/domainRegistry";
 import {
   validateDeclarativeRuleDefinitions,
   validateSchemaDefinition,
 } from "@/lib/memoryKernel";
-import { validateEvidenceRequirements } from "@/lib/evidenceFabric";
+import {
+  validateCurrentEvidenceRequirements,
+} from "@/lib/evidenceFabric";
+import { assertEvidenceQualityPolicy } from "@/lib/evidenceQuality";
+import {
+  assertDeclarativePublicationPolicy,
+  snapshotDeclarativePublicationPolicy,
+} from "@/lib/declarativePublicationPolicy";
 import { validateDeclarativeFeedbackMappings } from "@/lib/feedbackContract";
+import { isReservedExecutionVariableKey } from "@/lib/executionVariables";
 import type {
   AutomationPreviewInput,
+  CreateAutomationDraftInput,
   CreateAutomationInput,
   MemoryStatus,
   OutputTemplateType,
@@ -19,6 +29,7 @@ import type {
   JsonValue,
   MemoryManagementState,
 } from "@/types/domain";
+import type { ScheduleTriggerInput } from "@/types/schedule";
 
 const MAX_JSON_BYTES = 64 * 1024;
 const scheduleKinds = new Set<ScheduleKind>([
@@ -41,6 +52,7 @@ const outputTemplates = new Set<OutputTemplateType>([
   "report",
   "checklist",
 ]);
+const missedRunPolicies = new Set(["skip", "run_once", "catch_up"] as const);
 
 export async function readJson<T>(request: Request): Promise<T> {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
@@ -89,9 +101,91 @@ function assertJsonValue(value: unknown, field: string): asserts value is JsonVa
   }
 }
 
-export function validateCreateAutomation(
+export function validateScheduleTriggerInput(
   value: unknown,
-): CreateAutomationInput {
+): ScheduleTriggerInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new AppError("VALIDATION_ERROR", "일정 Trigger 입력이 필요합니다.", 400);
+  }
+  const input = value as Partial<ScheduleTriggerInput>;
+  if (!input.scheduleKind || !scheduleKinds.has(input.scheduleKind)) {
+    throw new AppError("VALIDATION_ERROR", "지원하지 않는 반복 규칙입니다.", 400);
+  }
+  if (!input.holidayPolicy || !["run", "skip"].includes(input.holidayPolicy)) {
+    throw new AppError("VALIDATION_ERROR", "휴일 정책이 올바르지 않습니다.", 400);
+  }
+  const missedRunPolicy = input.missedRunPolicy ?? "run_once";
+  if (!missedRunPolicies.has(missedRunPolicy)) {
+    throw new AppError("VALIDATION_ERROR", "Missed-run policy가 올바르지 않습니다.", 400);
+  }
+  const weekdays = [...new Set(input.weekdays ?? [])].sort((left, right) => left - right);
+  if (weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
+    throw new AppError("VALIDATION_ERROR", "실행 요일이 올바르지 않습니다.", 400);
+  }
+  const holidays = [...new Set(input.holidays ?? [])].sort();
+  const submittedCalendarRef = cleanOptionalText(input.calendarRef, "calendarRef", 320);
+  let calendarRef: string | undefined;
+  try {
+    calendarRef = submittedCalendarRef
+      ? canonicalizeCalendarProviderReference(submittedCalendarRef)
+      : undefined;
+    validateScheduleDefinition({
+      scheduleKind: input.scheduleKind,
+      weekdays,
+      time: input.time ?? "",
+      timezone: input.timezone ?? "",
+      holidayPolicy: input.holidayPolicy,
+      holidays,
+      calendarRef,
+    });
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "INVALID_SCHEDULE";
+    throw new AppError("VALIDATION_ERROR", `일정 설정이 올바르지 않습니다: ${code}`, 400);
+  }
+  const contextVariables = input.contextVariables ?? {};
+  if (
+    !contextVariables
+    || typeof contextVariables !== "object"
+    || Array.isArray(contextVariables)
+  ) {
+    throw new AppError("VALIDATION_ERROR", "실행 변수는 JSON 객체여야 합니다.", 400);
+  }
+  const contextEntries = Object.entries(contextVariables);
+  if (contextEntries.length > 50) {
+    throw new AppError("VALIDATION_ERROR", "실행 변수는 최대 50개입니다.", 400);
+  }
+  for (const [key, item] of contextEntries) {
+    if (!/^[A-Za-z0-9._-]{1,120}$/.test(key)) {
+      throw new AppError("VALIDATION_ERROR", "실행 변수 이름이 올바르지 않습니다.", 400);
+    }
+    if (isReservedExecutionVariableKey(key)) {
+      throw new AppError(
+        "INPUT_SERVER_VARIABLE_RESERVED",
+        `실행 변수 ${key}는 서버가 소유하므로 사용할 수 없습니다.`,
+        400,
+      );
+    }
+    assertJsonValue(item, `실행 변수 ${key}`);
+  }
+  return {
+    label: cleanText(input.label, "일정 이름", 120),
+    scheduleKind: input.scheduleKind,
+    weekdays,
+    time: input.time as string,
+    timezone: input.timezone as string,
+    holidayPolicy: input.holidayPolicy,
+    holidays,
+    missedRunPolicy,
+    contextVariables: Object.fromEntries(contextEntries),
+    calendarRef,
+    changeReason: cleanOptionalText(input.changeReason, "변경 이유", 500),
+  };
+}
+
+function validateAutomationDraft(
+  value: unknown,
+  requireCompilerPreview: boolean,
+): CreateAutomationDraftInput & { compilerPreview?: CreateAutomationInput["compilerPreview"] } {
   if (!value || typeof value !== "object") {
     throw new AppError("VALIDATION_ERROR", "자동화 입력이 필요합니다.", 400);
   }
@@ -103,28 +197,37 @@ export function validateCreateAutomation(
       400,
     );
   }
-  if (!input.scheduleKind || !scheduleKinds.has(input.scheduleKind)) {
-    throw new AppError("VALIDATION_ERROR", "지원하지 않는 반복 규칙입니다.", 400);
-  }
   if (!input.outputTemplate || !outputTemplates.has(input.outputTemplate)) {
     throw new AppError("VALIDATION_ERROR", "지원하지 않는 결과 형식입니다.", 400);
   }
-  if (!["run", "skip"].includes(input.holidayPolicy ?? "")) {
-    throw new AppError("VALIDATION_ERROR", "휴일 정책이 올바르지 않습니다.", 400);
+  if (
+    (requireCompilerPreview && input.compilerPreview === undefined)
+    || (input.compilerPreview !== undefined
+      && (!input.compilerPreview || typeof input.compilerPreview !== "object" || Array.isArray(input.compilerPreview)))
+  ) {
+    throw new AppError("COMPILER_PREVIEW_INVALID", "최종 컴파일 미리보기 계약이 올바르지 않습니다.", 400);
   }
-  try {
-    validateScheduleDefinition({
+  let scheduleTriggers: ScheduleTriggerInput[];
+  if (input.scheduleTriggers !== undefined) {
+    if (!Array.isArray(input.scheduleTriggers) || input.scheduleTriggers.length < 1 || input.scheduleTriggers.length > 20) {
+      throw new AppError("VALIDATION_ERROR", "일정 Trigger는 1~20개여야 합니다.", 400);
+    }
+    scheduleTriggers = input.scheduleTriggers.map(validateScheduleTriggerInput);
+  } else {
+    scheduleTriggers = [validateScheduleTriggerInput({
+      label: "기본 일정",
       scheduleKind: input.scheduleKind,
       weekdays: input.weekdays,
-      time: input.time ?? "",
-      timezone: input.timezone ?? "",
+      time: input.time,
+      timezone: input.timezone,
       holidayPolicy: input.holidayPolicy,
       holidays: input.holidays,
-    });
-  } catch (error) {
-    const code = error instanceof Error ? error.message : "INVALID_SCHEDULE";
-    throw new AppError("VALIDATION_ERROR", `일정 설정이 올바르지 않습니다: ${code}`, 400);
+      missedRunPolicy: "run_once",
+      contextVariables: {},
+      changeReason: "기존 단일 일정 생성",
+    })];
   }
+  const primarySchedule = scheduleTriggers[0];
 
   const initialMemoryRecords = Array.isArray(input.initialMemoryRecords)
     ? input.initialMemoryRecords
@@ -207,10 +310,28 @@ export function validateCreateAutomation(
         400,
       );
     }
-    const evidenceRequirements = domainInput.evidenceRequirements ?? [];
-    const evidenceIssues = validateEvidenceRequirements(evidenceRequirements);
+    const evidenceRequirements = domainInput.evidenceRequirements;
+    const evidenceIssues = evidenceRequirements === undefined
+      ? []
+      : validateCurrentEvidenceRequirements(evidenceRequirements);
     if (evidenceIssues.length) {
       throw new AppError("VALIDATION_ERROR", evidenceIssues.join(" "), 400);
+    }
+    const evidenceQualityPolicy = domainInput.evidenceQualityPolicy;
+    if (evidenceQualityPolicy !== undefined) {
+      assertEvidenceQualityPolicy(evidenceQualityPolicy);
+    }
+    const declarativePublicationPolicy = domainInput.declarativePublicationPolicy;
+    if (declarativePublicationPolicy !== undefined) {
+      try {
+        assertDeclarativePublicationPolicy(declarativePublicationPolicy);
+      } catch (error) {
+        throw new AppError(
+          "DECLARATIVE_PUBLICATION_POLICY_INVALID",
+          error instanceof Error ? error.message : "게시 정책이 올바르지 않습니다.",
+          400,
+        );
+      }
     }
     const feedbackMappings = domainInput.feedbackMappings ?? [];
     if (!Array.isArray(feedbackMappings)) {
@@ -234,7 +355,11 @@ export function validateCreateAutomation(
       reportSchema: domainInput.reportSchema,
       promptFragment: cleanOptionalText(domainInput.promptFragment, "도메인 프롬프트", 8_000),
       dataRequirements,
-      evidenceRequirements,
+      ...(evidenceRequirements === undefined ? {} : { evidenceRequirements }),
+      evidenceQualityPolicy,
+      declarativePublicationPolicy: declarativePublicationPolicy === undefined
+        ? undefined
+        : snapshotDeclarativePublicationPolicy(declarativePublicationPolicy),
       validationRules,
       feedbackMappings,
     };
@@ -245,12 +370,13 @@ export function validateCreateAutomation(
     description: typeof input.description === "string"
       ? input.description.trim().slice(0, 1_000)
       : "",
-    scheduleKind: input.scheduleKind,
-    weekdays: input.weekdays ?? [],
-    time: input.time ?? "",
-    timezone: input.timezone ?? "",
-    holidayPolicy: input.holidayPolicy as "run" | "skip",
-    holidays: [...new Set(input.holidays ?? [])].sort(),
+    scheduleKind: primarySchedule.scheduleKind,
+    weekdays: primarySchedule.weekdays ?? [],
+    time: primarySchedule.time,
+    timezone: primarySchedule.timezone,
+    holidayPolicy: primarySchedule.holidayPolicy,
+    holidays: primarySchedule.holidays ?? [],
+    scheduleTriggers,
     model: cleanText(input.model, "모델", 100),
     outputTemplate: input.outputTemplate,
     initialPromptInstruction: cleanText(
@@ -266,13 +392,29 @@ export function validateCreateAutomation(
     domain,
     initialMemoryRecords: memoryRecords,
     activate: Boolean(input.activate),
+    compilerPreview: input.compilerPreview,
+  };
+}
+
+export function validateCreateAutomation(value: unknown): CreateAutomationInput {
+  const input = validateAutomationDraft(value, true);
+  return {
+    ...input,
+    compilerPreview: input.compilerPreview!,
   };
 }
 
 export function validateAutomationPreview(
   value: unknown,
 ): AutomationPreviewInput {
-  const input = validateCreateAutomation(value);
+  if (
+    value
+    && typeof value === "object"
+    && Object.prototype.hasOwnProperty.call(value, "compilerPreview")
+  ) {
+    throw new AppError("COMPILER_PREVIEW_INVALID", "미리보기 요청에는 이전 컴파일 계약을 보낼 수 없습니다.", 400);
+  }
+  const input = validateAutomationDraft(value, false);
   const maybeNow = (value as { now?: unknown }).now;
   return {
     ...input,

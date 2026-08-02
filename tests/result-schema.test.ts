@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  adaptStoredStructuredResult,
   createReviewRequiredResult,
   createStructuredResultJsonSchema,
   isStructuredResult,
@@ -54,7 +55,7 @@ test("OpenAI JSON Schema는 루트와 중첩 항목에서 strict다", () => {
   );
   assert.ok(structuredResultJsonSchema.required.includes("nextRunSuggestions"));
   assert.ok(
-    structuredResultJsonSchema.properties.sources.items.required.includes("url"),
+    structuredResultJsonSchema.properties.sources.items.required.includes("evidenceId"),
   );
   assert.ok(structuredResultJsonSchema.required.includes("domainData"));
 });
@@ -81,13 +82,40 @@ test("domain report schema is composed into domainData and validates only that f
   assert.equal(invalid.normalizationStatus, "review_required");
 });
 
-test("legacy results are upgraded into the stable envelope", () => {
+test("current result schema rejects duplicate claim identities", () => {
+  const duplicateClaims = {
+    ...structuredResultFixture,
+    claims: [
+      structuredResultFixture.claims[0],
+      { ...structuredResultFixture.claims[0], statement: "A different statement still cannot reuse the ID." },
+    ],
+  };
+  assert.equal(isStructuredResult(duplicateClaims), false);
+  assert.equal(
+    parseStructuredResult(JSON.stringify(duplicateClaims)).normalizationStatus,
+    "review_required",
+  );
+});
+
+test("legacy results use a read-only visibly unverified compatibility view", () => {
   const legacy = structuredClone(structuredResultFixture) as unknown as Record<string, unknown>;
-  delete legacy.envelopeVersion;
+  legacy.envelopeVersion = "1.0";
+  legacy.sources = [{
+    id: "legacy-source",
+    publisher: "Historical publisher",
+    title: "Historical source",
+    publishedAt: "2025-01-01",
+    url: "https://example.com/historical",
+  }];
   delete legacy.claims;
   delete legacy.domainData;
+  delete legacy.envelopeVersion;
   const parsed = parseStructuredResult(JSON.stringify(legacy));
-  assert.equal(parsed.value?.envelopeVersion, "1.0");
-  assert.deepEqual(parsed.value?.claims, []);
-  assert.equal(parsed.value?.domainData, null);
+  assert.equal(parsed.value, undefined);
+  const stored = adaptStoredStructuredResult(legacy);
+  assert.equal(stored.result.envelopeVersion, "1.0");
+  assert.deepEqual(stored.result.claims, []);
+  assert.equal(stored.result.domainData, null);
+  assert.equal(stored.result.sources[0]?.verification, "legacy_unverified");
+  assert.equal(stored.compatibility.mode, "legacy_unverified");
 });

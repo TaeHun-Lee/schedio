@@ -9,7 +9,8 @@ export async function GET(
   return routeHandler(request, async () => {
     const actor = actorFromRequest(request);
     const { id } = await context.params;
-    return Response.json(await getRunArtifact(actor, id), {
+    const includeRaw = new URL(request.url).searchParams.get("includeRaw") === "1";
+    return Response.json(await getRunArtifact(actor, id, { includeRaw }), {
       headers: { "cache-control": "private, no-store" },
     });
   });

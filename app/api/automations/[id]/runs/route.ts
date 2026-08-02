@@ -13,8 +13,11 @@ export async function GET(
   return routeHandler(request, async () => {
     const actor = actorFromRequest(request);
     const { id } = await context.params;
-    const cursor = new URL(request.url).searchParams.get("cursor") ?? undefined;
-    return Response.json(await listRuns(actor, id, cursor));
+    const searchParams = new URL(request.url).searchParams;
+    return Response.json(await listRuns(actor, id, {
+      cursorValues: searchParams.getAll("cursor"),
+      limitValues: searchParams.getAll("limit"),
+    }));
   });
 }
 

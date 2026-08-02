@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnySQLiteColumn,
+  check,
   index,
   integer,
   sqliteTable,
@@ -16,9 +18,15 @@ import type {
 } from "@/types/automation";
 import type {
   DeclarativeFeedbackMapping,
+  DeclarativePublicationPolicy,
   DeclarativeValidationRule,
+  DomainPublicationEvaluatorAuthority,
+  EvidenceCollectionCoverage,
   EvidenceItem,
+  EvidenceQualityDecision,
+  EvidenceQualityPolicy,
   EvidenceRequirement,
+  ExactPublicationPolicyRef,
   ExecutionCheckpoint,
   JsonSchema,
   JsonValue,
@@ -27,11 +35,19 @@ import type {
   MemoryMutationPreview,
   MemoryProvenance,
   MemoryRecord,
+  MemoryUiSchema,
+  PublicationPipelineRef,
 } from "@/types/domain";
 import type {
   DeliveryTarget,
+  EvidenceAdapterRef,
   EvaluationFixture,
+  ModelProfileRef,
+  QualityPolicyRef,
   ReportValidationSummary,
+  ResultSchemaRef,
+  ScheduleTriggerDefinitionVersion,
+  SchedulerTickRuntime,
 } from "@/types/platform";
 
 export const automations = sqliteTable("automations", {
@@ -67,7 +83,8 @@ export const automations = sqliteTable("automations", {
   domainDefinitionVersion: integer("domain_definition_version").notNull().default(1),
   memorySchemaVersion: integer("memory_schema_version").notNull().default(1),
   revision: integer("revision").notNull().default(1),
-  nextRunAt: text("next_run_at").notNull(),
+  legacyNextRunAt: text("legacy_next_run_at").notNull(),
+  nextRunAt: text("next_run_at"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
@@ -98,6 +115,47 @@ export const promptVersions = sqliteTable("prompt_versions", {
   uniqueIndex("prompt_versions_automation_version_idx").on(
     table.automationId,
     table.version,
+  ),
+]);
+
+export const automationErasureAuthorizations = sqliteTable("automation_erasure_authorizations", {
+  id: text("id").primaryKey(),
+  automationId: text("automation_id").notNull(),
+  ownerId: text("owner_id").notNull(),
+  workspaceId: text("workspace_id").notNull(),
+  automationRevision: integer("automation_revision").notNull(),
+  confirmationNameDigest: text("confirmation_name_digest").notNull(),
+  state: text("state", { enum: ["approved", "consumed"] }).notNull(),
+  approvedById: text("approved_by_id").notNull(),
+  approvedAt: text("approved_at").notNull(),
+  consumedById: text("consumed_by_id"),
+  consumedAt: text("consumed_at"),
+}, (table) => [
+  uniqueIndex("automation_erasure_authorizations_automation_revision_idx").on(
+    table.automationId,
+    table.automationRevision,
+  ),
+  index("automation_erasure_authorizations_lookup_idx").on(
+    table.automationId,
+    table.state,
+    table.ownerId,
+    table.workspaceId,
+    table.automationRevision,
+  ),
+  check(
+    "automation_erasure_authorizations_revision_check",
+    sql`${table.automationRevision} >= 1`,
+  ),
+  check(
+    "automation_erasure_authorizations_digest_check",
+    sql`length(${table.confirmationNameDigest}) = 71
+      AND substr(${table.confirmationNameDigest}, 1, 7) = 'sha256:'
+      AND substr(${table.confirmationNameDigest}, 8) NOT GLOB '*[^0-9a-f]*'`,
+  ),
+  check(
+    "automation_erasure_authorizations_state_check",
+    sql`(${table.state} = 'approved' AND ${table.consumedById} IS NULL AND ${table.consumedAt} IS NULL)
+      OR (${table.state} = 'consumed' AND ${table.consumedById} IS NOT NULL AND ${table.consumedAt} IS NOT NULL)`,
   ),
 ]);
 
@@ -137,6 +195,7 @@ export const domainDefinitionVersions = sqliteTable("domain_definition_versions"
   description: text("description").notNull().default(""),
   memorySchemaVersion: integer("memory_schema_version").notNull(),
   reportSchemaJson: text("report_schema_json", { mode: "json" }).$type<JsonSchema>(),
+  memoryUiSchemaJson: text("memory_ui_schema_json", { mode: "json" }).$type<MemoryUiSchema>(),
   promptFragment: text("prompt_fragment"),
   dataRequirementsJson: text("data_requirements_json", { mode: "json" })
     .$type<string[]>()
@@ -145,6 +204,18 @@ export const domainDefinitionVersions = sqliteTable("domain_definition_versions"
     .$type<EvidenceRequirement[]>()
     .notNull()
     .default(sql`'[]'`),
+  evidenceQualityPolicyJson: text("evidence_quality_policy_json", { mode: "json" })
+    .$type<EvidenceQualityPolicy>()
+    .notNull()
+    .default(sql`'{"contractVersion":"1.0","policyVersion":"safe-default-v1","actions":{"missingRequired":"data_insufficient","failedRequired":"data_insufficient","staleRequired":"data_insufficient","unknownFreshness":"data_insufficient","adapterRefMismatch":"fail"}}'`),
+  evidenceQualityPolicyDigest: text("evidence_quality_policy_digest"),
+  evidenceQualityEvaluatorVersion: text("evidence_quality_evaluator_version"),
+  declarativePublicationPolicyJson: text("declarative_publication_policy_json", { mode: "json" })
+    .$type<DeclarativePublicationPolicy>(),
+  declarativePublicationPolicyDigest: text("declarative_publication_policy_digest"),
+  declarativePublicationEvaluatorVersion: text("declarative_publication_evaluator_version"),
+  publicationEvaluatorAuthorityJson: text("publication_evaluator_authority_json", { mode: "json" })
+    .$type<DomainPublicationEvaluatorAuthority>(),
   validationRulesJson: text("validation_rules_json", { mode: "json" })
     .$type<DeclarativeValidationRule[]>()
     .notNull(),
@@ -384,6 +455,21 @@ export const executionRuns = sqliteTable("execution_runs", {
   evidenceSnapshotId: text("evidence_snapshot_id"),
   checkpointId: text("checkpoint_id"),
   runIntentId: text("run_intent_id"),
+  triggerDefinitionId: text("trigger_definition_id").references(
+    (): AnySQLiteColumn => automationTriggers.id,
+  ),
+  triggerVersionId: text("trigger_version_id").references(
+    (): AnySQLiteColumn => scheduleTriggerDefinitionVersions.id,
+  ),
+  contextVariablesJson: text("context_variables_json", { mode: "json" })
+    .$type<Record<string, JsonValue>>()
+    .notNull()
+    .default(sql`'{}'`),
+  modelProfileJson: text("model_profile_json", { mode: "json" }).$type<ModelProfileRef>(),
+  qualityPolicyRefJson: text("quality_policy_ref_json", { mode: "json" }).$type<QualityPolicyRef>(),
+  publicationPolicyRefJson: text("publication_policy_ref_json", { mode: "json" }).$type<ExactPublicationPolicyRef>(),
+  publicationPipelineRefJson: text("publication_pipeline_ref_json", { mode: "json" }).$type<PublicationPipelineRef>(),
+  evidenceQualityDecisionJson: text("evidence_quality_decision_json", { mode: "json" }).$type<EvidenceQualityDecision>(),
   packId: text("pack_id").notNull().default("generic"),
   packVersion: text("pack_version").notNull().default("1.0.0"),
   packContractVersion: text("pack_contract_version").notNull().default("1.0"),
@@ -439,11 +525,10 @@ export const evidenceSnapshots = sqliteTable("evidence_snapshots", {
   domainDefinitionVersion: integer("domain_definition_version").notNull(),
   itemsJson: text("items_json", { mode: "json" }).$type<EvidenceItem[]>().notNull(),
   packRefJson: text("pack_ref_json", { mode: "json" }).$type<ExecutionCheckpoint["packRef"]>(),
-  coverageJson: text("coverage_json", { mode: "json" }).$type<{
-    required: number;
-    satisfied: number;
-    missingRequirementIds: string[];
-  }>(),
+  coverageJson: text("coverage_json", { mode: "json" }).$type<EvidenceCollectionCoverage>(),
+  evidenceQualityDecisionJson: text("evidence_quality_decision_json", { mode: "json" }).$type<EvidenceQualityDecision>(),
+  publicationPolicyRefJson: text("publication_policy_ref_json", { mode: "json" }).$type<ExactPublicationPolicyRef>(),
+  publicationPipelineRefJson: text("publication_pipeline_ref_json", { mode: "json" }).$type<PublicationPipelineRef>(),
   capturedAt: text("captured_at").notNull(),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
@@ -576,30 +661,141 @@ export const operationEvents = sqliteTable("operation_events", {
   ),
 ]);
 
+export const schedulerTickObservations = sqliteTable("scheduler_tick_observations", {
+  id: text("id").primaryKey(),
+  scheduledAt: text("scheduled_at").notNull(),
+  startedAt: text("started_at").notNull(),
+  completedAt: text("completed_at").notNull(),
+  runtime: text("runtime").$type<SchedulerTickRuntime>().notNull(),
+  driverId: text("driver_id").notNull(),
+  outcome: text("outcome", { enum: ["success", "failure"] }).notNull(),
+  dispatched: integer("dispatched").notNull().default(0),
+  reconciled: integer("reconciled").notNull().default(0),
+  retriedDeliveries: integer("retried_deliveries").notNull().default(0),
+  consumed: integer("consumed").notNull().default(0),
+  errorCode: text("error_code"),
+}, (table) => [
+  index("scheduler_tick_observations_latest_idx").on(table.completedAt, table.id),
+  check("scheduler_tick_observations_runtime_check", sql`${table.runtime} IN ('cloudflare_scheduled', 'self_host_internal')`),
+  check("scheduler_tick_observations_outcome_check", sql`${table.outcome} IN ('success', 'failure')`),
+  check("scheduler_tick_observations_counts_check", sql`${table.dispatched} >= 0 AND ${table.reconciled} >= 0 AND ${table.retriedDeliveries} >= 0 AND ${table.consumed} >= 0`),
+  check("scheduler_tick_observations_driver_check", sql`length(${table.driverId}) BETWEEN 1 AND 64`),
+  check("scheduler_tick_observations_error_check", sql`${table.errorCode} IS NULL OR length(${table.errorCode}) BETWEEN 1 AND 64`),
+]);
+
 export const automationTriggers = sqliteTable("automation_triggers", {
   id: text("id").primaryKey(),
   automationId: text("automation_id").notNull().references(() => automations.id),
   triggerType: text("trigger_type", { enum: ["schedule", "event", "webhook"] }).notNull(),
   name: text("name").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  isCompatibilityPrimary: integer("is_compatibility_primary", { mode: "boolean" }).notNull().default(false),
+  activeVersionId: text("active_version_id").references(
+    (): AnySQLiteColumn => scheduleTriggerDefinitionVersions.id,
+  ),
+  nextRunAt: text("next_run_at"),
+  revision: integer("revision").notNull().default(1),
   missedRunPolicy: text("missed_run_policy", { enum: ["skip", "run_once", "catch_up"] }).notNull().default("run_once"),
   configJson: text("config_json", { mode: "json" }).$type<Record<string, JsonValue>>().notNull(),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
   index("automation_triggers_automation_enabled_idx").on(table.automationId, table.enabled),
+  index("automation_triggers_due_idx").on(table.triggerType, table.enabled, table.nextRunAt),
+  uniqueIndex("automation_triggers_compatibility_primary_idx")
+    .on(table.automationId)
+    .where(sql`${table.isCompatibilityPrimary} = 1`),
+]);
+
+export const scheduleTriggerDefinitionVersions = sqliteTable("schedule_trigger_definition_versions", {
+  id: text("id").primaryKey(),
+  triggerId: text("trigger_id").notNull().references(
+    (): AnySQLiteColumn => automationTriggers.id,
+  ),
+  version: integer("version").notNull(),
+  previousVersionId: text("previous_version_id").references(
+    (): AnySQLiteColumn => scheduleTriggerDefinitionVersions.id,
+  ),
+  createdById: text("created_by_id").notNull(),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  changeReason: text("change_reason").notNull(),
+  label: text("label").notNull(),
+  scheduleKind: text("schedule_kind", {
+    enum: ["daily", "weekdays", "weekly", "monthly_last_day"],
+  }).notNull(),
+  time: text("time").notNull(),
+  timezone: text("timezone").notNull(),
+  weekdaysJson: text("weekdays_json", { mode: "json" }).$type<number[]>().notNull(),
+  holidayPolicy: text("holiday_policy", { enum: ["run", "skip"] }).notNull(),
+  holidaysJson: text("holidays_json", { mode: "json" }).$type<string[]>().notNull(),
+  missedRunPolicy: text("missed_run_policy", { enum: ["skip", "run_once", "catch_up"] }).notNull(),
+  contextVariablesJson: text("context_variables_json", { mode: "json" })
+    .$type<ScheduleTriggerDefinitionVersion["contextVariables"]>()
+    .notNull(),
+  calendarRef: text("calendar_ref"),
+  promptCompilerVersion: text("prompt_compiler_version")
+    .notNull()
+    .default("schedio-prompt-compiler-v3"),
+  compilerBaseContractJson: text("compiler_base_contract_json", { mode: "json" })
+    .$type<NonNullable<ExecutionInput["compilerBaseContract"]>>(),
+  compilerBaseFingerprint: text("compiler_base_fingerprint"),
+}, (table) => [
+  uniqueIndex("schedule_trigger_versions_trigger_version_idx").on(table.triggerId, table.version),
+  index("schedule_trigger_versions_trigger_created_idx").on(table.triggerId, table.createdAt),
 ]);
 
 export const runIntents = sqliteTable("run_intents", {
   id: text("id").primaryKey(),
   automationId: text("automation_id").notNull().references(() => automations.id),
   triggerDefinitionId: text("trigger_definition_id").references(() => automationTriggers.id),
+  triggerVersionId: text("trigger_version_id").references(() => scheduleTriggerDefinitionVersions.id),
   triggerType: text("trigger_type", { enum: ["schedule", "event", "webhook", "manual", "replay", "evaluation"] }).notNull(),
   scheduledFor: text("scheduled_for"),
   idempotencyKey: text("idempotency_key").notNull(),
   status: text("status", { enum: ["pending", "materialized", "failed", "superseded"] }).notNull(),
   missedRunPolicy: text("missed_run_policy", { enum: ["skip", "run_once", "catch_up"] }).notNull().default("run_once"),
   payloadJson: text("payload_json", { mode: "json" }).$type<Record<string, string>>().notNull(),
+  contextVariablesJson: text("context_variables_json", { mode: "json" })
+    .$type<Record<string, JsonValue>>()
+    .notNull()
+    .default(sql`'{}'`),
+  promptVersionId: text("prompt_version_id").references(() => promptVersions.id),
+  promptCompilerVersion: text("prompt_compiler_version"),
+  memorySnapshotId: text("memory_snapshot_id").references(() => memorySnapshots.id),
+  memorySchemaVersionId: text("memory_schema_version_id").references(() => memorySchemaVersions.id),
+  memorySchemaVersion: integer("memory_schema_version"),
+  domainDefinitionVersionId: text("domain_definition_version_id").references(() => domainDefinitionVersions.id),
+  domainDefinitionVersion: integer("domain_definition_version"),
+  packRefJson: text("pack_ref_json", { mode: "json" }).$type<ExecutionCheckpoint["packRef"]>(),
+  evidenceRequirementsJson: text("evidence_requirements_json", { mode: "json" })
+    .$type<EvidenceRequirement[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  evidenceAdapterRefsJson: text("evidence_adapter_refs_json", { mode: "json" })
+    .$type<EvidenceAdapterRef[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  modelProfileJson: text("model_profile_json", { mode: "json" }).$type<ModelProfileRef>(),
+  resultSchemaRefJson: text("result_schema_ref_json", { mode: "json" }).$type<ResultSchemaRef>(),
+  resultValidatorVersion: text("result_validator_version"),
+  qualityPolicyRefJson: text("quality_policy_ref_json", { mode: "json" }).$type<QualityPolicyRef>(),
+  publicationPolicyRefJson: text("publication_policy_ref_json", { mode: "json" }).$type<ExactPublicationPolicyRef>(),
+  publicationPipelineRefJson: text("publication_pipeline_ref_json", { mode: "json" }).$type<PublicationPipelineRef>(),
+  evidenceQualityDecisionJson: text("evidence_quality_decision_json", { mode: "json" }).$type<EvidenceQualityDecision>(),
+  executionInputJson: text("execution_input_json", { mode: "json" }).$type<ExecutionInput>(),
+  compilerBaseContractJson: text("compiler_base_contract_json", { mode: "json" })
+    .$type<NonNullable<ExecutionInput["compilerBaseContract"]>>(),
+  compilerBaseFingerprint: text("compiler_base_fingerprint"),
+  compilerDerivationJson: text("compiler_derivation_json", { mode: "json" })
+    .$type<NonNullable<ExecutionInput["compilerDerivation"]>>(),
+  compilerDerivationFingerprint: text("compiler_derivation_fingerprint"),
+  evidenceItemsJson: text("evidence_items_json", { mode: "json" })
+    .$type<EvidenceItem[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  evidenceCoverageJson: text("evidence_coverage_json", { mode: "json" }).$type<EvidenceCollectionCoverage>(),
+  compiledPrompt: text("compiled_prompt"),
+  inputHash: text("input_hash"),
   runId: text("run_id"),
   errorCode: text("error_code"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
@@ -613,15 +809,37 @@ export const executionCheckpoints = sqliteTable("execution_checkpoints", {
   id: text("id").primaryKey(),
   runId: text("run_id").notNull().references(() => executionRuns.id),
   automationId: text("automation_id").notNull().references(() => automations.id),
+  runIntentId: text("run_intent_id").references(() => runIntents.id),
+  triggerId: text("trigger_id").references(() => automationTriggers.id),
+  triggerVersionId: text("trigger_version_id").references(() => scheduleTriggerDefinitionVersions.id),
+  scheduledFor: text("scheduled_for"),
+  contextVariablesJson: text("context_variables_json", { mode: "json" })
+    .$type<Record<string, JsonValue>>()
+    .notNull()
+    .default(sql`'{}'`),
   promptVersionId: text("prompt_version_id").notNull(),
   promptCompilerVersion: text("prompt_compiler_version").notNull(),
   memorySnapshotId: text("memory_snapshot_id").notNull(),
   memorySchemaVersion: integer("memory_schema_version").notNull(),
   domainDefinitionVersion: integer("domain_definition_version").notNull(),
   packRefJson: text("pack_ref_json", { mode: "json" }).$type<ExecutionCheckpoint["packRef"]>().notNull(),
+  evidenceRequirementsJson: text("evidence_requirements_json", { mode: "json" })
+    .$type<EvidenceRequirement[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  evidenceAdapterRefsJson: text("evidence_adapter_refs_json", { mode: "json" })
+    .$type<EvidenceAdapterRef[]>()
+    .notNull()
+    .default(sql`'[]'`),
   evidenceSnapshotId: text("evidence_snapshot_id").notNull(),
   resultValidatorVersion: text("result_validator_version").notNull(),
   model: text("model").notNull(),
+  modelProfileJson: text("model_profile_json", { mode: "json" }).$type<ModelProfileRef>(),
+  resultSchemaRefJson: text("result_schema_ref_json", { mode: "json" }).$type<ResultSchemaRef>(),
+  qualityPolicyRefJson: text("quality_policy_ref_json", { mode: "json" }).$type<QualityPolicyRef>(),
+  publicationPolicyRefJson: text("publication_policy_ref_json", { mode: "json" }).$type<ExactPublicationPolicyRef>(),
+  publicationPipelineRefJson: text("publication_pipeline_ref_json", { mode: "json" }).$type<PublicationPipelineRef>(),
+  evidenceQualityDecisionJson: text("evidence_quality_decision_json", { mode: "json" }).$type<EvidenceQualityDecision>(),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
   uniqueIndex("execution_checkpoints_run_idx").on(table.runId),

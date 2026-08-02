@@ -2,6 +2,14 @@ import type {
   HolidayPolicy,
   ScheduleKind,
 } from "@/types/automation";
+import type {
+  ScheduleTriggerInput,
+  ScheduleTriggerPreview,
+} from "@/types/schedule";
+import {
+  type CalendarProviderRegistry,
+} from "./calendarProviderRegistry.ts";
+import { calendarProviderRegistry } from "./domainRegistry.ts";
 
 export interface ScheduleDefinition {
   scheduleKind: ScheduleKind;
@@ -10,6 +18,7 @@ export interface ScheduleDefinition {
   timezone: string;
   holidayPolicy?: HolidayPolicy;
   holidays?: string[];
+  calendarRef?: string;
 }
 
 interface LocalDateTime {
@@ -194,7 +203,10 @@ function shouldRunOnDate(
   }
 }
 
-export function validateScheduleDefinition(definition: ScheduleDefinition) {
+export function validateScheduleDefinition(
+  definition: ScheduleDefinition,
+  registry: CalendarProviderRegistry = calendarProviderRegistry,
+) {
   if (!isValidTimezone(definition.timezone)) {
     throw new Error("INVALID_TIMEZONE");
   }
@@ -217,23 +229,38 @@ export function validateScheduleDefinition(definition: ScheduleDefinition) {
   ) {
     throw new Error("INVALID_HOLIDAY");
   }
+  if (definition.calendarRef) {
+    registry.resolve(definition.calendarRef);
+  }
 }
 
 export function calculateNextRunAt(
   afterIso: string,
   definition: ScheduleDefinition,
+  registry: CalendarProviderRegistry = calendarProviderRegistry,
 ) {
-  validateScheduleDefinition(definition);
+  validateScheduleDefinition(definition, registry);
   const after = new Date(afterIso);
   if (Number.isNaN(after.getTime())) throw new Error("INVALID_AFTER");
 
   const afterLocal = localParts(after, definition.timezone);
-  const [hour, minute] = definition.time.split(":").map(Number);
   const startOrdinal = ordinal(afterLocal);
+  const provider = definition.calendarRef
+    ? registry.resolve(definition.calendarRef)
+    : undefined;
 
   for (let offsetDays = 0; offsetDays <= 400; offsetDays += 1) {
     const date = dateFromOrdinal(startOrdinal + offsetDays);
     if (!shouldRunOnDate(date, definition)) continue;
+    const adjustment = provider?.adjustOccurrence({
+      localDate: dateKey(date),
+      timezone: definition.timezone,
+      requestedTime: definition.time,
+    });
+    if (adjustment?.closed) continue;
+    const [hour, minute] = (adjustment?.adjustedTime ?? definition.time)
+      .split(":")
+      .map(Number);
     const candidates = utcCandidatesWithDstForwardPolicy({
       ...date,
       hour,
@@ -243,6 +270,21 @@ export function calculateNextRunAt(
     if (candidate !== undefined) return new Date(candidate).toISOString();
   }
   throw new Error("NEXT_RUN_NOT_FOUND");
+}
+
+export function previewScheduleTriggers(
+  afterIso: string,
+  triggers: ScheduleTriggerInput[],
+): ScheduleTriggerPreview[] {
+  return triggers.map((trigger) => ({
+    ...trigger,
+    weekdays: trigger.weekdays ?? [],
+    holidays: trigger.holidays ?? [],
+    missedRunPolicy: trigger.missedRunPolicy ?? "run_once",
+    contextVariables: trigger.contextVariables ?? {},
+    nextRunAt: calculateNextRunAt(afterIso, trigger),
+    scheduleLabel: scheduleLabelFor(trigger.scheduleKind, trigger.weekdays),
+  }));
 }
 
 export function scheduleLabelFor(

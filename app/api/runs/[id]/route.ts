@@ -9,6 +9,8 @@ export async function GET(
   return routeHandler(request, async () => {
     const actor = actorFromRequest(request);
     const { id } = await context.params;
-    return Response.json(await getRun(actor, id));
+    return Response.json(await getRun(actor, id), {
+      headers: { "cache-control": "private, no-store" },
+    });
   });
 }

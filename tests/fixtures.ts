@@ -1,8 +1,8 @@
 import type {
   Automation,
   MemoryRecord,
+  ModelStructuredResult,
   PromptVersion,
-  StructuredResult,
 } from "../types/automation.ts";
 
 export const automationFixture: Automation = {
@@ -82,8 +82,8 @@ export const memoryFixtures: MemoryRecord[] = [
   },
 ];
 
-export const structuredResultFixture: StructuredResult = {
-  envelopeVersion: "1.0",
+export const structuredResultFixture: ModelStructuredResult = {
+  envelopeVersion: "2.0",
   headline: "기업용 AI 에이전트 도입이 확대됐습니다",
   executiveSummary: "운영 통제와 실제 배포 사례가 핵심 변화입니다.",
   changes: [{
@@ -104,10 +104,8 @@ export const structuredResultFixture: StructuredResult = {
   }],
   sources: [{
     id: "source-1",
-    publisher: "공식 문서",
+    evidenceId: "evidence-1",
     title: "Agent deployment guide",
-    publishedAt: "2026-07-24",
-    url: "https://example.com/agent-guide",
   }],
   nextRunSuggestions: [{
     id: "suggestion-1",
@@ -119,7 +117,7 @@ export const structuredResultFixture: StructuredResult = {
   claims: [{
     id: "claim-1",
     statement: "Enterprise AI agent deployments increased.",
-    evidenceIds: ["source-1"],
+    evidenceIds: ["evidence-1"],
     inference: false,
   }],
   domainData: { deploymentTrend: "increasing" },

@@ -10,6 +10,6 @@ export async function POST(request: Request) {
   return routeHandler(request, async () => {
     const actor = actorFromRequest(request);
     const input = validateAutomationPreview(await readJson(request));
-    return Response.json(previewAutomation(actor, input));
+    return Response.json(await previewAutomation(actor, input));
   });
 }

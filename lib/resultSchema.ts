@@ -1,6 +1,11 @@
 import type {
+  ArtifactCompatibility,
+  LegacySourceItem,
+  ModelStructuredResult,
   NormalizationStatus,
+  ResultSourceView,
   StructuredResult,
+  StructuredResultView,
 } from "@/types/automation";
 import { validateJsonSchema } from "./memoryKernel.ts";
 import type { JsonSchema } from "@/types/domain";
@@ -24,7 +29,13 @@ const resultItemKeys = [
   "memoryStatus",
 ] as const;
 const actionItemKeys = ["id", "title", "description", "priority"] as const;
-const sourceItemKeys = ["id", "publisher", "title", "publishedAt", "url"] as const;
+const modelSourceItemKeys = ["id", "evidenceId", "title"] as const;
+const projectedSourceItemKeys = [
+  "id", "evidenceId", "title", "publisher", "publishedAt", "url",
+  "capturedAt", "freshness", "fetchStatus", "trustTier", "sourceType",
+  "sourceRef", "requirementId", "contentHash",
+] as const;
+const legacySourceItemKeys = ["id", "publisher", "title", "publishedAt", "url"] as const;
 const suggestionKeys = [
   "id",
   "memoryRecordId",
@@ -68,7 +79,7 @@ export const structuredResultJsonSchema = {
   additionalProperties: false,
   required: resultKeys,
   properties: {
-    envelopeVersion: { type: "string", const: "1.0" },
+    envelopeVersion: { type: "string", const: "2.0" },
     headline: nonEmptyStringSchema,
     executiveSummary: nonEmptyStringSchema,
     changes: { type: "array", items: resultItemSchema },
@@ -93,13 +104,11 @@ export const structuredResultJsonSchema = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: sourceItemKeys,
+        required: modelSourceItemKeys,
         properties: {
           id: nonEmptyStringSchema,
-          publisher: nonEmptyStringSchema,
+          evidenceId: nonEmptyStringSchema,
           title: nonEmptyStringSchema,
-          publishedAt: nonEmptyStringSchema,
-          url: nonEmptyStringSchema,
         },
       },
     },
@@ -119,6 +128,7 @@ export const structuredResultJsonSchema = {
     },
     claims: {
       type: "array",
+      uniqueItems: true,
       items: {
         type: "object",
         additionalProperties: false,
@@ -188,10 +198,10 @@ function isHttpUrl(value: unknown) {
   }
 }
 
-export function isStructuredResult(value: unknown): value is StructuredResult {
+export function isStructuredResult(value: unknown): value is ModelStructuredResult {
   if (!isRecord(value) || !hasOnlyKeys(value, resultKeys)) return false;
   if (
-    value.envelopeVersion !== "1.0"
+    value.envelopeVersion !== "2.0"
     || !isNonEmptyString(value.headline)
     || !isNonEmptyString(value.executiveSummary)
     || !isNonEmptyString(value.detail)
@@ -208,12 +218,10 @@ export function isStructuredResult(value: unknown): value is StructuredResult {
   ))) return false;
   if (!Array.isArray(value.sources) || !value.sources.every((source) => (
     isRecord(source)
-    && hasOnlyKeys(source, sourceItemKeys)
+    && hasOnlyKeys(source, modelSourceItemKeys)
     && isNonEmptyString(source.id)
-    && isNonEmptyString(source.publisher)
+    && isNonEmptyString(source.evidenceId)
     && isNonEmptyString(source.title)
-    && isNonEmptyString(source.publishedAt)
-    && isHttpUrl(source.url)
   ))) return false;
   return Array.isArray(value.nextRunSuggestions)
     && value.nextRunSuggestions.every((suggestion) => (
@@ -236,10 +244,13 @@ export function isStructuredResult(value: unknown): value is StructuredResult {
       && new Set(claim.evidenceIds).size === claim.evidenceIds.length
       && typeof claim.inference === "boolean"
     ))
+    && new Set(value.claims.map((claim) => (
+      isRecord(claim) ? claim.id : undefined
+    ))).size === value.claims.length
     && value.domainData !== undefined;
 }
 
-function upgradeLegacyEnvelope(value: unknown) {
+function upgradeLegacyEnvelopeForRead(value: unknown) {
   if (!isRecord(value) || Object.hasOwn(value, "envelopeVersion")) return value;
   const withRecordIds = (items: unknown) => Array.isArray(items)
     ? items.map((item) => isRecord(item) && !Object.hasOwn(item, "memoryRecordId")
@@ -251,14 +262,14 @@ function upgradeLegacyEnvelope(value: unknown) {
     changes: withRecordIds(value.changes),
     findings: withRecordIds(value.findings),
     nextRunSuggestions: withRecordIds(value.nextRunSuggestions),
-    envelopeVersion: "1.0",
+    envelopeVersion: "1.0" as const,
     claims: [],
     domainData: null,
   };
 }
 
 export function parseStructuredResult(rawOutput: string, reportSchema?: JsonSchema): {
-  value?: StructuredResult;
+  value?: ModelStructuredResult;
   normalizationStatus: NormalizationStatus;
 } {
   const trimmed = rawOutput.trim();
@@ -266,7 +277,7 @@ export function parseStructuredResult(rawOutput: string, reportSchema?: JsonSche
   const candidate = fenced?.[1] ?? trimmed;
   let parsed: unknown;
   try {
-    parsed = upgradeLegacyEnvelope(JSON.parse(candidate));
+    parsed = JSON.parse(candidate);
   } catch {
     return { normalizationStatus: "review_required" };
   }
@@ -279,9 +290,9 @@ export function parseStructuredResult(rawOutput: string, reportSchema?: JsonSche
   };
 }
 
-export function createReviewRequiredResult(rawOutput: string): StructuredResult {
+export function createReviewRequiredResult(rawOutput: string): ModelStructuredResult {
   return {
-    envelopeVersion: "1.0",
+    envelopeVersion: "2.0",
     claims: [],
     domainData: null,
     headline: "결과 형식을 자동으로 복구하지 못했습니다",
@@ -297,5 +308,100 @@ export function createReviewRequiredResult(rawOutput: string): StructuredResult 
     sources: [],
     nextRunSuggestions: [],
     detail: `구조화 검증에 실패했습니다. 원본 응답 ${rawOutput.length.toLocaleString("ko-KR")}자를 보존했습니다.`,
+  };
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isProjectedSource(value: unknown): value is StructuredResult["sources"][number] {
+  return isRecord(value)
+    && hasOnlyKeys(value, projectedSourceItemKeys)
+    && isNonEmptyString(value.id)
+    && isNonEmptyString(value.evidenceId)
+    && isNonEmptyString(value.title)
+    && isNullableString(value.publisher)
+    && isNullableString(value.publishedAt)
+    && isNullableString(value.url)
+    && (value.url === null || isHttpUrl(value.url))
+    && isNonEmptyString(value.capturedAt)
+    && isEnum(value.freshness, ["fresh", "stale", "unknown"] as const)
+    && value.fetchStatus === "succeeded"
+    && isEnum(value.trustTier, ["primary", "trusted", "unverified"] as const)
+    && isNonEmptyString(value.sourceType)
+    && isNullableString(value.sourceRef)
+    && isNullableString(value.requirementId)
+    && isNullableString(value.contentHash);
+}
+
+function isLegacySource(value: unknown): value is LegacySourceItem {
+  return isRecord(value)
+    && hasOnlyKeys(value, legacySourceItemKeys)
+    && isNonEmptyString(value.id)
+    && isNonEmptyString(value.publisher)
+    && isNonEmptyString(value.title)
+    && isNonEmptyString(value.publishedAt)
+    && isHttpUrl(value.url);
+}
+
+function hasReadableResultBody(value: Record<string, unknown>) {
+  return isNonEmptyString(value.headline)
+    && isNonEmptyString(value.executiveSummary)
+    && isNonEmptyString(value.detail)
+    && Array.isArray(value.changes)
+    && Array.isArray(value.findings)
+    && Array.isArray(value.actionItems)
+    && Array.isArray(value.nextRunSuggestions)
+    && Array.isArray(value.claims)
+    && value.domainData !== undefined;
+}
+
+/**
+ * Internal read-only compatibility adapter. It never feeds the current model
+ * write validator and never rewrites the stored artifact bytes.
+ */
+export function adaptStoredStructuredResult(value: unknown): {
+  result: StructuredResultView;
+  compatibility: ArtifactCompatibility;
+} {
+  const candidate = upgradeLegacyEnvelopeForRead(value);
+  if (!isRecord(candidate) || !hasReadableResultBody(candidate) || !Array.isArray(candidate.sources)) {
+    throw new Error("Stored result artifact is not readable.");
+  }
+  if (candidate.envelopeVersion === "2.0") {
+    if (!candidate.sources.every(isProjectedSource)) {
+      throw new Error("Current result artifact source projection is invalid.");
+    }
+    return {
+      result: {
+        ...(candidate as unknown as StructuredResult),
+        sources: candidate.sources.map((source): ResultSourceView => ({
+          ...source,
+          verification: "verified",
+        })),
+      },
+      compatibility: {
+        mode: "current_verified",
+        message: "Pinned EvidenceSnapshot에서 서버가 투영한 현재 source 계약입니다.",
+      },
+    };
+  }
+  if (candidate.envelopeVersion !== "1.0" || !candidate.sources.every(isLegacySource)) {
+    throw new Error("Historical result artifact compatibility contract is invalid.");
+  }
+  return {
+    result: {
+      ...(candidate as unknown as Omit<StructuredResultView, "sources">),
+      envelopeVersion: "1.0",
+      sources: candidate.sources.map((source): ResultSourceView => ({
+        ...source,
+        verification: "legacy_unverified",
+      })),
+    },
+    compatibility: {
+      mode: "legacy_unverified",
+      message: "이 과거 결과는 evidenceId 이전 형식이므로 source 메타데이터를 검증된 것으로 표시하지 않습니다.",
+    },
   };
 }

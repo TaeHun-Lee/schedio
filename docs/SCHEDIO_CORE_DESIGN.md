@@ -1,8 +1,8 @@
 # Schedio 코어 제품 설계
 
-> 문서 상태: 로컬 Core MVP 게이트 통과 — 외부 실모델·스테이징 리허설 대기
+> 문서 상태: 로컬 Core 런타임 기준선 구현 — Primary Feature 외부·독립 감사 게이트 대기
 > 최초 작성일: 2026-07-20
-> 최종 갱신일: 2026-07-27
+> 최종 갱신일: 2026-07-29
 > 대상: Schedio 코어 MVP 전체 구현과 출시 판정
 
 ## 1. 제품 정의
@@ -72,25 +72,53 @@ flowchart LR
 
 ## 4. 핵심 도메인 모델
 
-### 4.1 Automation
+### 4.1 Automation과 scheduler trigger 권위
 
-반복 실행되는 하나의 AI 작업이다.
+`Automation`은 반복 실행되는 하나의 AI 작업이다. 다만 아래 schedule 필드는 기존 client를 위한 compatibility-primary trigger의 읽기 투영이다. scheduler의 기준 데이터는 `TriggerDefinition`과 append-only `ScheduleTriggerDefinitionVersion` 행이며 automation 최상위 필드가 아니다. 다음 스케치는 이 권위 관계를 보여 주는 현재 계약의 핵심 필드 발췌다.
 
 ```ts
 interface Automation {
   id: string;
+  workspaceId: string;
   name: string;
-  description?: string;
-  scheduleRule: ScheduleRule;
-  timezone: string;
-  activePromptVersionId: string;
-  activeMemoryVersionId: string;
-  outputTemplate: OutputTemplateType;
+  description: string;
+  scheduleLabel: string;       // compatibility-primary read projection
+  scheduleKind: ScheduleKind;  // compatibility-primary read projection
+  weekdays: number[];          // compatibility-primary read projection
+  time: string;                // compatibility-primary read projection
+  timezone: string;            // compatibility-primary read projection
+  nextRunAt: string | null;    // compatibility-primary read projection
   model: string;
   status: "active" | "paused" | "archived";
-  nextRunAt?: string;
+  revision: number;
   createdAt: string;
   updatedAt: string;
+}
+
+interface TriggerDefinition {
+  id: string;
+  automationId: string;
+  triggerType: "schedule" | "event" | "webhook";
+  enabled: boolean;
+  isCompatibilityPrimary: boolean;
+  activeVersionId?: string;
+  nextRunAt?: string;
+  revision: number;
+  activeVersion?: ScheduleTriggerDefinitionVersion;
+}
+
+interface ScheduleTriggerDefinitionVersion {
+  id: string;
+  triggerId: string;
+  version: number;
+  previousVersionId?: string;
+  label: string;
+  scheduleKind: ScheduleKind;
+  time: string;
+  timezone: string;
+  weekdays: number[];
+  missedRunPolicy: MissedRunPolicy;
+  contextVariables: Record<string, JsonValue>;
 }
 ```
 
@@ -145,7 +173,8 @@ interface MemoryRecord {
 interface MemoryMutationProposal {
   id: string;
   automationId: string;
-  status: "proposed" | "approved" | "rejected" | "expired" | "conflicted" | "superseded";
+  proposalType: "records" | "schema_migration" | "domain_change";
+  status: "pending" | "applying" | "approved" | "rejected" | "expired" | "conflicted" | "superseded";
   expectedRevision: number;
   expectedMemoryVersion: number;
   expectedSchemaVersion: number;
@@ -211,30 +240,77 @@ interface ExecutionRun {
 }
 ```
 
-### 4.6 ResultArtifact
+### 4.6 ResultEnvelope, ResultArtifact와 읽기 경계
 
-모델 원본 응답을 사용자에게 보여주기 위한 구조로 가공한 결과다.
+현재 model-write envelope는 `evidenceId`가 있는 source 선택, `claims`, `domainData`를 요구한다. 모델이 제공한 URL·publisher·시각은 권위 데이터가 아니며, 서버가 해당 run에 고정된 exact `EvidenceSnapshot` item과 대조한 뒤 server-owned source metadata를 투영한다. 정규화·schema/source 검증을 통과하지 못한 응답은 정상 성공 artifact로 게시하지 않는다.
 
 ```ts
-interface StructuredResult {
+interface ModelSourceItem {
+  id: string;
+  evidenceId: string;
+  title: string;
+}
+
+interface ModelStructuredResult {
+  envelopeVersion: "2.0";
   headline: string;
   executiveSummary: string;
   changes: ResultItem[];
   findings: ResultItem[];
   actionItems: ActionItem[];
-  sources: SourceItem[];
   nextRunSuggestions: MemorySuggestion[];
+  claims: ResultClaim[];
+  domainData: JsonValue;
+  detail: string;
+  sources: ModelSourceItem[];
+}
+
+interface SourceItem extends ModelSourceItem {
+  publisher: string | null;
+  publishedAt: string | null;
+  url: string | null;
+  capturedAt: string;
+  freshness: "fresh" | "stale" | "unknown";
+  fetchStatus: "succeeded";
+  trustTier: "primary" | "trusted" | "unverified";
+}
+
+interface StructuredResult extends Omit<ModelStructuredResult, "sources"> {
+  sources: SourceItem[]; // evidenceId + pinned EvidenceSnapshot에서 투영한 provenance
 }
 
 interface ResultArtifact {
   id: string;
   runId: string;
+  rawOutput?: string;
   rawOutputRef?: string;
-  structuredResult: StructuredResult;
+  rawOutputBytes: number;
+  structuredResult: StructuredResultView;
+  normalizationStatus: "strict" | "repaired" | "review_required";
   rendererVersion: string;
+  validationSummary?: ReportValidationSummary;
+  compatibility: ArtifactCompatibility;
+  createdAt: string;
+}
+
+interface RunArtifactPayload {
+  runId: string;
+  automationId: string;
+  structuredResult: StructuredResultView;
+  normalizationStatus: "strict" | "repaired" | "review_required";
+  rawOutput?: string;
+  rawOutputBytes: number;
+  rendererVersion: string;
+  validationSummary?: ReportValidationSummary;
+  compatibility: ArtifactCompatibility;
+  provenance: ResultArtifactProvenance;
+  evidenceItems: ArtifactEvidenceItem[];
+  reportSchema: JsonSchema | null;
   createdAt: string;
 }
 ```
+
+`StructuredResultView`와 `ArtifactCompatibility`는 `current_verified`와 read-only `legacy_unverified`를 구분한다. 구 envelope는 호환 view로만 읽고 기존 행을 다시 쓰거나 검증된 것으로 가장하지 않는다. `rawOutput`은 명시적 요청에서만 읽으며 inline/R2 ref와 `rawOutputBytes`는 artifact lifecycle 정책을 따른다. artifact detail의 exact provenance, evidence items와 report schema는 현재 automation pointer가 아니라 해당 run의 checkpoint·trigger version·PromptVersion·MemorySnapshot·EvidenceSnapshot·DomainDefinition에서 조립한다.
 
 ### 4.7 UserUpdate
 
@@ -256,43 +332,24 @@ interface UserUpdate {
 
 ## 5. 프롬프트 조립 설계
 
-AI가 기본 프롬프트 전체를 스스로 재작성하는 구조는 사용하지 않는다. 매 실행 시 다음 블록을 조합해 최종 프롬프트를 만든다.
+AI가 기본 프롬프트 전체를 스스로 재작성하는 구조는 사용하지 않는다. current `schedio-prompt-compiler-v3.1`은 매 실행 시 다음 여덟 block을 정확한 순서로 조합한다.
 
 ```text
-1. 시스템 지시
-   서비스가 보장하는 고정 실행 규칙
-
-2. 자동화 프롬프트
-   사용자가 정의한 작업 목적과 지시
-
-3. 현재 메모리
-   추적 대상, 상태, 우선순위, 메모, 이전 결정
-
-4. 실행 컨텍스트
-   현재 시각, 이전 실행 요약, 외부 입력, 실행 변수
-
-5. 출력 계약
-   결과 스키마와 필수 필드
+1. 비가역 안전·출처·근거 규칙
+2. 사용자 PromptVersion
+3. DomainDefinition·Pack 선언 계약
+4. 승인 MemorySnapshot DATA
+5. 고정 EvidenceSnapshot DATA
+6. Trigger occurrence DATA
+7. 이전 실행 요약 DATA
+8. ResultEnvelope·domain report 계약
 ```
 
-최종 프롬프트 예시는 다음과 같다.
+첫 block과 마지막 report block·reminder는 evidenceId, 서버 provenance, citation·schema·risk/publication 규칙을 뒤의 사용자·domain·DATA가 제거하거나 대체하지 못하게 한다. 사용자·output·domain instruction의 각 줄은 각각 `USER>`·`OUTPUT>`·`DOMAIN>`으로 quote한다. Memory, Evidence, Trigger와 이전 실행은 명령이 아닌 bounded canonical `DATA_JSON`으로 직렬화하며 Evidence DATA는 exact adapter id/version/implementationDigest를 포함한다.
 
-```text
-[작업 목적]
-매일 IT/AI 주요 뉴스를 분석한다.
+serializer는 getter를 실행하지 않고 safe JSON graph만 detached snapshot으로 만들며 Unicode code-point key order로 결정적 bytes를 생성한다. accessor·unsafe graph/property·symbol, non-JSON, cycle, invalid Unicode와 depth/node/collection/string/byte budget 위반은 truncate하지 않고 fail closed한다.
 
-[현재 메모리]
-- 생성형 AI 규제: 계속 추적
-- 기업용 AI 에이전트: 중요도 높음
-- Apple Intelligence 출시 일정: 확인 완료
-- 암호화폐 관련 뉴스: 제외
-
-[이번 실행 지시]
-활성 상태인 주제를 우선 조사하고 지난 실행 이후 달라진 내용을 중심으로 보고한다.
-
-[출력 계약]
-핵심 요약, 변경점, 중요 발견, 추천 행동, 출처를 지정된 JSON 구조로 반환한다.
-```
+생성 preview의 base compiler input은 아직 없는 EvidenceSnapshot과 previous artifact를 unavailable state로 명시한다. runtime은 exact PromptVersion, MemorySnapshot, EvidenceSnapshot, trigger definition/version·scheduledFor·label·context와 previous ResultArtifact를 resolved input/fingerprint 및 derivation으로 결속한다. exact compiled bytes, compiler version과 base/resolved lineage를 RunIntent·ExecutionRun·ExecutionCheckpoint에 고정하고 실행 전 재검증한다. legacy v2/v3의 저장 bytes와 replay override는 read/replay compatibility이며 current v3.1 보증으로 재해석하지 않는다.
 
 ### 5.1 메모리 상태별 반영 규칙
 
@@ -566,7 +623,7 @@ API는 화면 단위가 아니라 도메인 명령과 조회 단위로 나눈다
 
 | 목적 | API |
 |---|---|
-| 날짜별 대시보드 | `GET /api/dashboard?date=&timezone=` |
+| occurrence 대시보드 | `GET /api/dashboard?from=&to=&selected=` (`from`·`to`: 필수, 최대 31일의 정규 ISO 시각 범위; `selected`: 선택적 자동화 ID) |
 | 자동화 목록 | `GET /api/automations?status=` |
 | 자동화 상세 | `GET /api/automations/:id` |
 | 실행 목록 | `GET /api/automations/:id/runs?cursor=` |
@@ -643,7 +700,7 @@ API는 화면 단위가 아니라 도메인 명령과 조회 단위로 나눈다
 - 과거 프롬프트 복원 시 새 활성 버전 생성
 - 범용 메모리 레코드 생성, 편집, 우선순위 변경, 완료, 제외, 복원
 - `MemoryRecordEvent` 감사 이력과 `MemorySnapshot` 비교
-- 사용자 승인 전 AI 제안을 `proposed` 상태로 유지
+- 사용자 승인 전 AI 제안은 `pending` 상태로 유지되며, 원자적 적용 단계에서는 선택적으로 `applying` 상태를 거치고, 최종적으로 `approved`·`rejected`·`expired`·`conflicted`·`superseded` 상태로 전이
 - 동시 수정 충돌을 막는 버전 검사
 
 완료 기준:
@@ -676,25 +733,28 @@ API는 화면 단위가 아니라 도메인 명령과 조회 단위로 나눈다
 
 ### 12.4 작업 단위 D: 예약 실행과 작업 처리
 
-> 구현 상태: 완료. 시간대·DST·월말·휴일 계산, D1 영속 큐, lease, 중복 방지, 타임아웃·취소·백오프·고아 정리를 검증했다.
+> 구현 상태: 로컬 런타임 범위 완료. 복수 schedule의 불변 trigger version, trigger별 due/idempotency/context, 시간대·DST·월말·휴일 계산과 D1 영속 큐를 검증했다. 외부 wall-clock/Pi timer·heartbeat 운영은 완료 범위가 아니다.
 
 범위:
 
 - 반복 규칙과 시간대 기반 `nextRunAt` 계산
 - DST, 월말, 휴일 제외 규칙의 명시적 처리
-- 예약 디스패처가 실행 대상을 조회하고 `queued` 실행 생성
-- 예약 시각과 자동화 ID 기반 중복 방지
+- trigger별 불변 schedule definition과 `nextRunAt` 전진
+- 예약 디스패처가 due trigger를 조회하고 version·context가 고정된 `RunIntent`와 `queued` 실행 생성
+- 자동화·trigger·definition version·예약 시각 기반 중복 방지
 - Queue producer·consumer와 실행 lease
-- 최대 실행 시간, heartbeat, 취소, 지수 백오프 재시도
+- 최대 실행 시간, lease 갱신, 취소, 지수 백오프 재시도
 - worker 중단 후 고아 실행 정리와 재개
 
 완료 기준:
 
-- 정해진 시각 허용 오차 안에 실행이 한 번만 생성된다.
-- 디스패처가 중복 호출되어도 동일 예약 실행은 하나만 존재한다.
+- 한 automation의 복수 schedule이 서로의 active version·`nextRunAt`·context를 덮어쓰지 않는다.
+- 디스패처가 중복 호출되어도 동일 trigger occurrence의 실행은 하나만 존재한다.
 - 모든 `queued`·`running` 실행은 제한 시간 안에 성공, 실패, 검토 필요, 취소 중 하나로 종료된다.
 - 재시도는 이전 실행을 변경하지 않고 `parentRunId`가 있는 새 실행을 만든다.
 - 시간대와 DST 경계 테스트가 통과한다.
+
+외부 시계가 정해진 시각에 dispatcher를 호출하고 Pi heartbeat가 장시간 유지되는지는 별도 출시 게이트에서 검증한다. 로컬 scheduler 호출이나 simulator만으로 이 조건을 완료 처리하지 않는다.
 
 ### 12.5 작업 단위 E: 실패 복구와 확인 필요 작업
 
@@ -850,18 +910,19 @@ flowchart LR
 
 ### 14.2 버전·재현성
 
-- [x] 모든 실행이 PromptVersion, MemorySnapshot, 모델, 공급자, 실행 입력을 고정해 기록한다.
+- [x] 모든 실행이 trigger definition, PromptVersion, MemorySnapshot, DomainDefinition와 exact Pack ref, Evidence requirement/adapter ref/snapshot, 품질 정책·결정, 모델·validator와 실행 입력을 고정해 기록한다.
 - [x] 프롬프트와 메모리 변경의 작성자, 시각, 변경 전후를 확인할 수 있다.
 - [x] 과거 프롬프트와 메모리를 이력을 훼손하지 않는 새 버전으로 복원할 수 있다.
 - [x] 재실행이 과거 실행을 덮어쓰지 않고 부모 실행을 참조하는 새 실행을 만든다.
 
 ### 14.3 예약 실행·안정성
 
-- [x] 시간대와 DST를 고려한 예약 시각에 실행이 생성된다.
-- [x] 같은 자동화와 예약 시각 조합은 디스패처가 중복 호출되어도 한 번만 실행된다.
+- [x] 최대 20개의 schedule trigger가 각자의 불변 version, 시간대, context와 `nextRunAt`을 유지한다.
+- [x] 같은 trigger definition과 occurrence는 디스패처가 중복 호출되어도 한 번만 실행된다.
 - [x] Queue와 worker 장애 후에도 고아 실행을 탐지하고 명확한 종료 상태로 수렴한다.
 - [x] 타임아웃, 취소, 최대 재시도, 지수 백오프가 적용된다.
 - [x] 모든 실패 실행에 오류 단계, 원인, 재시도 가능 여부, 복구 행동이 제공된다.
+- [ ] 외부 wall-clock/Pi timer와 heartbeat가 운영 환경에서 due occurrence를 누락·중복 없이 dispatch한다.
 
 ### 14.4 데이터·보안·운영
 
@@ -880,6 +941,16 @@ flowchart LR
 - [x] 브라우저 콘솔에 불필요한 오류가 없고 접근성 검사에서 차단 이슈가 없다.
 - [ ] 스테이징에서 예약 실행, 실패 복구, 배포, 롤백을 포함한 출시 리허설을 통과한다.
 
+### 14.6 Primary Feature 세로 흐름
+
+| 완료 기준 | 현재 판정 |
+|---|---|
+| 복수 schedule의 불변 lineage, trigger별 due/idempotency/context와 기존 단일 schedule 호환 투영 | 로컬 구현·회귀 증거 수립 |
+| exact Evidence Adapter id/version/digest, EvidenceSnapshot과 품질 입력 고정, fail-closed 실행 | 설치된 adapter의 로컬 계약 수립; live provider 미검증 |
+| exact historical Pack, 선언형 Memory UI와 Portfolio 5→7 승인·pinned-run 경계 | 해당 로컬 세로 흐름 수립; 나머지 Pack·외부 주문 미구현 |
+| immutable ResultArtifact, exact source/provenance, schema-driven report와 과거 run 선택 | 로컬 구현; 최신 보완 독립 재감사 대기 |
+| 애플리케이션 실제 모델, live provider, Pi, 원격 staging 배포·복구·롤백 | 미완료 외부 출시 게이트 |
+
 ## 15. 전체 구현 순서와 릴리스 게이트
 
 | Gate | 포함 작업 단위 | 통과 조건 | 통과 후 허용 범위 |
@@ -893,16 +964,19 @@ flowchart LR
 
 작업 단위의 일부 화면만 완성되거나 시뮬레이터만 통과한 상태는 해당 Gate 완료로 보지 않는다. 각 Gate에서 이전 Gate의 회귀 테스트를 함께 실행하며, 실패하면 다음 Gate로 진행하지 않는다.
 
-## 16. 현재 구현과 출시 판정 (2026-07-27)
+## 16. 현재 구현과 출시 판정 (2026-07-29)
 
 ### 16.1 구현된 제품 기준선
 
 - 목 데이터·브라우저 저장소를 제거한 D1 단일 기준 데이터와 R2 대용량 원본 경로
 - 자동화 생성·수정·중지·보관·내보내기·영구 삭제와 컴파일 프롬프트 미리보기
 - 불변 PromptVersion, 승인형 MemoryMutationProposal, 추가 전용 MemoryRecordEvent, MemorySnapshot 비교·복원과 낙관적 동시성
-- 수동·예약·재시도가 공유하는 실행 생성·고정·컴파일·모델·정규화·게시 파이프라인
-- 시간대, DST gap·중복 시각, 월말, 휴일 제외와 예약 idempotency
+- 수동·schedule/event/webhook·재시도가 공유하는 실행 생성·고정·컴파일·모델·정규화·게시 파이프라인
+- 복수 schedule의 불변 trigger version, trigger별 context·`nextRunAt`, 시간대·DST·월말·휴일과 occurrence idempotency
 - D1 영속 큐, lease, 타임아웃, 취소, 최대 3회 지수 백오프, 고아 실행 reconcile
+- exact Evidence Adapter id/version/digest, EvidenceSnapshot, 품질 정책·결정과 source metadata 고정
+- exact historical Pack 해석, bounded 선언형 Memory UI와 Generic fallback
+- immutable artifact source/provenance, schema-driven report와 선택한 과거 run별 정확한 조회
 - OpenAI Responses API strict JSON Schema와 공급자 오류 분류
 - 한 번의 제한된 JSON 복구와 strict·repaired·review_required 구분
 - 결과 우선 UI, 사용자 변경 영향 미리보기, 승인 후 다음 실행 반영
@@ -918,10 +992,10 @@ flowchart LR
 |---|---|---|
 | A. 자동화 수명주기 | 완료 | 서버 검증, D1 원자 생성, 새로고침 복원, 생성 E2E 통과 |
 | B. Prompt·Memory 거버넌스 | 완료 | 버전·감사·복원·동시 수정 충돌 통합 테스트 통과 |
-| C. 실제 실행 파이프라인 | 구현 완료 | strict·복구·검토·자격 증명 실패 검증, 실모델 품질 평가는 대기 |
-| D. 예약 실행·Queue | 완료 | DST 단위 테스트, 동시 디스패치 중복 방지와 retry parent 통합 테스트 통과 |
+| C. 모델 실행 파이프라인 | 로컬 구현 | strict·복구·검토·자격 증명 실패 계약 검증, 애플리케이션 실모델 품질 평가는 대기 |
+| D. 예약 실행·Queue | 로컬 구현 | multi-schedule version/due/idempotency와 Queue 회귀 증거, 외부 timer·Pi 운영은 대기 |
 | E. 실패 복구 | 완료 | 자격 증명 장애, AttentionItem, 재실행 해결, 알림 장애 주입 통과 |
-| F. 전체 UX 통합 | 완료 | 데스크톱·모바일 E2E, axe, 키보드 포커스, 콘솔 오류 0건 통과 |
+| F. 전체 UX 통합 | 로컬 구현 | 선언형 Memory/report·이력 UI 회귀 증거, 최신 결과 무결성 보완은 독립 재감사 대기 |
 | G. 운영 안정성 | 로컬 완료 | 소유권·보존·백업 복구·운영 의존성 감사 통과, 원격 출시 리허설 대기 |
 
 ### 16.3 확인된 검증 결과
@@ -937,14 +1011,16 @@ flowchart LR
 
 ### 16.4 남은 외부 출시 게이트
 
-현재 실행 환경과 Sites 운영 환경에는 `OPENAI_API_KEY`가 없다. 따라서 다음 두 항목은 성공으로 간주하지 않았으며 14장의 체크도 열어 두었다.
+현재 로컬 계약·simulator 증거만으로는 다음 항목을 성공으로 간주하지 않으며 14장의 체크도 열어 둔다.
 
 1. `SCHEDIO_SIMULATOR_MODE` 없이 실제 OpenAI 모델로 briefing·report·checklist 대표 자동화의 구조화 성공률, 품질, 지연, 토큰, 비용을 평가한다.
-2. 운영 동등 스테이징에서 예약 실행·모델 실패·구조화 실패·worker 중단·전진 마이그레이션·롤백·D1 복구·배포 롤백 리허설을 수행한다.
+2. live market/news/calendar Evidence provider의 freshness, 장애, trust와 원격 egress 정책을 검증한다.
+3. 외부 wall-clock/Pi timer·heartbeat가 실제 due schedule을 지속적으로 dispatch하는지 검증한다.
+4. 운영 동등 스테이징에서 예약 실행·모델 실패·구조화 실패·worker 중단·전진 마이그레이션·D1/R2 복구·배포 롤백 리허설을 수행한다.
 
-절차와 합격 기준은 `OPERATIONS.md` 7장에 고정했다. 현재 판정은 **G1 통과, G3·G4의 로컬 기술 조건 통과, G2의 실모델 평가와 G5의 원격 출시 리허설 대기**다. 선행 Gate가 열려 있으므로 G3·G4를 형식적으로 승인하거나 자격 증명 없는 시뮬레이터 실행을 코어 MVP 완료로 표시하지 않는다.
+절차와 합격 기준은 `OPERATIONS.md` 7장에 고정했다. 현재 판정은 **G1 통과, G3·G4의 로컬 기술 조건 수립, G2의 실모델·live evidence 평가와 G5의 Pi·원격 출시 리허설 대기**다. 선행 Gate가 열려 있으므로 로컬 simulator를 전체 Primary Feature나 코어 MVP 출시 완료로 표시하지 않는다.
 
-## 17. 범용 도메인·메모리 런타임 확장 (2026-07-26)
+## 17. 범용 도메인·메모리 런타임 확장 (2026-07-29)
 
 현재 기준 모델은 도메인 비종속 `MemoryRecord` 커널이며, `MemoryItem`과 기존 API는 격리된 compatibility adapter로만 유지한다. 코어와 DB에는 금융·IT·뉴스 전용 분기나 테이블이 없으며, 모든 도메인 동작은 `DomainDefinitionVersion`과 registry에 등록된 `DomainPack`을 통한다.
 

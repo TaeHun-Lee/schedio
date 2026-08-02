@@ -1,5 +1,5 @@
-import type { StructuredResult } from "@/types/automation";
-import type { MemoryRecord } from "@/types/domain";
+import type { ModelStructuredResult } from "@/types/automation";
+import type { EvidenceItem, JsonSchema, JsonValue, MemoryRecord } from "@/types/domain";
 
 function summarizeValue(record: MemoryRecord) {
   const value = typeof record.value === "string"
@@ -12,7 +12,9 @@ function summarizeValue(record: MemoryRecord) {
 export function generateMockStructuredResult(
   memoryRecords: MemoryRecord[],
   runNumber: number,
-): StructuredResult {
+  evidenceItems: EvidenceItem[] = [],
+  reportSchema?: JsonSchema,
+): ModelStructuredResult {
   const visible = memoryRecords
     .filter((record) => record.managementState !== "ignored")
     .sort((left, right) => right.priority - left.priority || left.label.localeCompare(right.label));
@@ -26,10 +28,16 @@ export function generateMockStructuredResult(
     tone: record.managementState === "blocked" ? "warning" as const : "neutral" as const,
     memoryStatus: record.managementState,
   }));
+  const evidence = evidenceItems.find((item) => item.fetchStatus === "succeeded");
   return {
-    envelopeVersion: "1.0",
-    claims: [],
-    domainData: null,
+    envelopeVersion: "2.0",
+    claims: evidence ? [{
+      id: `claim-${runNumber}-1`,
+      statement: "The deterministic simulator consumed one pinned evidence item.",
+      evidenceIds: [evidence.id],
+      inference: false,
+    }] : [],
+    domainData: simulatorSchemaValue(reportSchema, runNumber),
     headline: focus
       ? `${focus.label}을(를) 우선순위에 따라 점검했습니다`
       : "활성 메모리 없이 범용 자동화를 실행했습니다",
@@ -50,7 +58,11 @@ export function generateMockStructuredResult(
       description: "실제 모델과 입력 어댑터가 연결된 환경에서 근거와 변경점을 확인하세요.",
       priority: "medium",
     }] : [],
-    sources: [],
+    sources: evidence ? [{
+      id: `source-${runNumber}-1`,
+      evidenceId: evidence.id,
+      title: evidence.title,
+    }] : [],
     nextRunSuggestions: focus && focus.managementState === "tracking" ? [{
       id: `suggestion-${runNumber}-1`,
       memoryRecordId: focus.id,
@@ -60,4 +72,26 @@ export function generateMockStructuredResult(
     }] : [],
     detail: "시뮬레이터는 도메인별 사실이나 출처를 만들지 않습니다. 범용 메모리 투영, 결과 스키마, 승인 흐름의 기술 검증에만 사용합니다.",
   };
+}
+
+function simulatorSchemaValue(
+  schema: JsonSchema | undefined,
+  runNumber: number,
+  depth = 0,
+): JsonValue {
+  if (!schema || depth > 8) return null;
+  if (schema.const !== undefined) return structuredClone(schema.const);
+  if (schema.enum?.length) return structuredClone(schema.enum[0]);
+  const type = Array.isArray(schema.type) ? schema.type[0] : schema.type;
+  if (type === "object" || schema.properties) {
+    return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([key, child]) => [
+      key,
+      simulatorSchemaValue(child, runNumber, depth + 1),
+    ]));
+  }
+  if (type === "array") return [];
+  if (type === "string") return `simulated-${runNumber}`;
+  if (type === "number" || type === "integer") return runNumber;
+  if (type === "boolean") return true;
+  return null;
 }

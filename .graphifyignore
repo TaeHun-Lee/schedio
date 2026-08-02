@@ -1,0 +1,54 @@
+# Graphify's own generated graph, cache, and run metadata.
+/graphify-out/
+/.graphify_version
+
+# Dependencies and framework/build output.
+/node_modules/
+/.next/
+/.vinext/
+/out/
+/dist/
+/.wrangler/
+/.vercel/
+/.turbo/
+/.cache/
+/.vite/
+*.tsbuildinfo
+*.map
+
+# Test, browser, and local execution artifacts.
+/coverage/
+/playwright-report/
+/test-results/
+/tests/.tmp/
+/tests/.wrangler/
+/outputs/
+/work/
+*.log
+
+# Local secrets and environment-specific configuration.
+.env*
+*.pem
+
+# Agent/orchestration and local Schedio state; source docs and migrations remain included.
+/.codex/
+/.openai/
+/.schedio-migration-plans/
+/.schedio-selfhost/
+/AGENTS.md
+/docs/ai/HARNESS.md
+/docs/ai/skills/
+
+# Generated migration snapshots are redundant with the forward SQL migrations.
+/drizzle/meta/
+/migrations/**/meta/
+
+# Standalone sample application, not part of Schedio's runtime architecture.
+/examples/
+
+# Static binary/icon assets do not provide useful code relationships.
+/public/*.svg
+/public/*.png
+/public/*.jpg
+/public/*.jpeg
+/public/*.webp

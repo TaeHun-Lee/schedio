@@ -2,6 +2,7 @@ import { and, eq, inArray, lte } from "drizzle-orm";
 import { getD1, getDb } from "@/db";
 import {
   attentionItems,
+  automations,
   automationTriggers,
   dataLifecycleJobs,
   deliveryAttempts,
@@ -24,22 +25,38 @@ import {
   replayScenarios,
   resultArtifacts,
   runIntents,
+  scheduleTriggerDefinitionVersions,
   userUpdateMemoryRecordEvents,
   userUpdates,
 } from "@/db/schema";
+import {
+  automationConfirmationNameDigest,
+  automationErasurePreviewGuardMatches,
+  issueAutomationErasurePreviewGuard,
+} from "@/lib/automationErasureGuard";
 import type { RequestActor } from "@/lib/server/auth";
 import type { DataLifecycleJob } from "@/types/platform";
+import type {
+  AutomationErasureConfirmationInput,
+  AutomationErasurePreviewInput,
+  AutomationErasurePreviewPayload,
+} from "@/types/automation";
 import { AppError } from "@/lib/server/errors";
 import { getRuntimeEnv } from "@/lib/server/runtimeEnv";
 import {
   assertOwnedAutomation,
   createId,
 } from "@/lib/server/schedioRepository";
+import {
+  DEFAULT_SCHEDULER_OBSERVATION_RETENTION_DAYS,
+  purgeSchedulerTickObservations,
+} from "@/lib/schedulerRetention";
 
 export const DATA_RETENTION_POLICY = {
   rawOutputDays: 90,
   operationEventDays: 180,
   resolvedAttentionDays: 180,
+  schedulerTickObservationDays: DEFAULT_SCHEDULER_OBSERVATION_RETENTION_DAYS,
   structuredAutomationData: "until_user_deletion",
 } as const;
 
@@ -211,6 +228,11 @@ export async function exportAutomationData(
       .where(eq(evaluationSuites.automationId, automationId)),
   ]);
   const runIds = runs.map((run) => run.id);
+  const triggerIds = triggers.map((trigger) => trigger.id);
+  const triggerVersions = triggerIds.length
+    ? await db.select().from(scheduleTriggerDefinitionVersions)
+        .where(inArray(scheduleTriggerDefinitionVersions.triggerId, triggerIds))
+    : [];
   const updateIds = updates.map((update) => update.id);
   const updateEventLinks = updateIds.length
     ? await db.select().from(userUpdateMemoryRecordEvents)
@@ -250,7 +272,7 @@ export async function exportAutomationData(
   }));
 
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
     exportedAt: new Date().toISOString(),
     retentionPolicy: DATA_RETENTION_POLICY,
     automation,
@@ -271,6 +293,7 @@ export async function exportAutomationData(
     attentionItems: attention,
     operationEvents: operations,
     automationTriggers: triggers,
+    scheduleTriggerDefinitionVersions: triggerVersions,
     runIntents: intents,
     executionCheckpoints: checkpoints,
     replayScenarios: replays,
@@ -362,15 +385,22 @@ export async function processDataLifecycleJobs(
   return { claimed: rows.length, succeeded, failed };
 }
 
-export async function deleteAutomationPermanently(
-  actor: RequestActor,
-  automationId: string,
-  input: {
-    expectedRevision: number;
-    confirmationName: string;
-  },
+async function readOwnedAutomationForErasure(actor: RequestActor, automationId: string) {
+  const rows = await getDb().select().from(automations).where(and(
+    eq(automations.id, automationId),
+    eq(automations.ownerId, actor.ownerId),
+    eq(automations.workspaceId, actor.workspaceId),
+  )).limit(1);
+  if (!rows[0]) {
+    throw new AppError("AUTOMATION_NOT_FOUND", "자동화를 찾을 수 없습니다.", 404);
+  }
+  return rows[0];
+}
+
+function assertAutomationErasureReady(
+  automation: typeof automations.$inferSelect,
+  input: AutomationErasurePreviewInput,
 ) {
-  const automation = await assertOwnedAutomation(actor, automationId);
   if (automation.revision !== input.expectedRevision) {
     throw new AppError(
       "VERSION_CONFLICT",
@@ -392,6 +422,57 @@ export async function deleteAutomationPermanently(
       400,
     );
   }
+}
+
+export async function previewAutomationPermanentDeletion(
+  actor: RequestActor,
+  automationId: string,
+  input: AutomationErasurePreviewInput,
+  previewedAt = new Date().toISOString(),
+): Promise<AutomationErasurePreviewPayload> {
+  const automation = await readOwnedAutomationForErasure(actor, automationId);
+  assertAutomationErasureReady(automation, input);
+  return {
+    automationId,
+    automationName: automation.name,
+    revision: automation.revision,
+    dataRemoval: "all_automation_data",
+    previewGuard: await issueAutomationErasurePreviewGuard({
+      automationId,
+      ownerId: actor.ownerId,
+      workspaceId: actor.workspaceId,
+      expectedRevision: input.expectedRevision,
+      confirmationName: input.confirmationName,
+      previewedAt,
+      signingSecret: getRuntimeEnv().SCHEDIO_INTERNAL_SECRET,
+    }),
+  };
+}
+
+export async function deleteAutomationPermanently(
+  actor: RequestActor,
+  automationId: string,
+  input: AutomationErasureConfirmationInput,
+) {
+  const automation = await readOwnedAutomationForErasure(actor, automationId);
+  assertAutomationErasureReady(automation, input);
+  const now = new Date().toISOString();
+  if (!(await automationErasurePreviewGuardMatches({
+    automationId,
+    ownerId: actor.ownerId,
+    workspaceId: actor.workspaceId,
+    expectedRevision: input.expectedRevision,
+    confirmationName: input.confirmationName,
+    guard: input.previewGuard,
+    evaluatedAt: now,
+    signingSecret: getRuntimeEnv().SCHEDIO_INTERNAL_SECRET,
+  }))) {
+    throw new AppError(
+      "ERASURE_PREVIEW_STALE",
+      "영구 삭제 조건이 달라졌습니다. 최신 상태로 다시 미리 보세요.",
+      409,
+    );
+  }
 
   const artifactRows = await getDb()
     .select({ ref: resultArtifacts.rawOutputRef })
@@ -401,8 +482,71 @@ export async function deleteAutomationPermanently(
   const exportJobRows = await getDb().select({ ref: dataLifecycleJobs.resultRef })
     .from(dataLifecycleJobs).where(eq(dataLifecycleJobs.automationId, automationId));
   const d1 = getD1();
-  const now = new Date().toISOString();
+  const authorizationId = createId("erasure-authorization");
+  const operationId = createId("operation");
+  const confirmationNameDigest = automationConfirmationNameDigest(input.confirmationName);
   await d1.batch([
+    d1.prepare(
+      `INSERT INTO automation_erasure_authorizations (
+        id, automation_id, owner_id, workspace_id, automation_revision,
+        confirmation_name_digest, state, approved_by_id, approved_at,
+        consumed_by_id, consumed_at
+      )
+      SELECT ?, id, owner_id, workspace_id, revision,
+             ?, 'approved', ?, ?, NULL, NULL
+      FROM automations
+      WHERE id = ? AND owner_id = ? AND workspace_id = ?
+        AND revision = ? AND status = 'archived' AND name = ?`,
+    ).bind(
+      authorizationId,
+      confirmationNameDigest,
+      actor.ownerId,
+      now,
+      automationId,
+      actor.ownerId,
+      actor.workspaceId,
+      input.expectedRevision,
+      input.confirmationName,
+    ),
+    d1.prepare(
+      `INSERT INTO operation_events (
+        id, workspace_id, owner_id, automation_id, run_id,
+        event_type, outcome, duration_ms, metadata_json, created_at
+      ) VALUES (
+        ?,
+        (SELECT workspace_id FROM automation_erasure_authorizations
+         WHERE id = ? AND automation_id = ? AND owner_id = ? AND workspace_id = ?
+           AND automation_revision = ? AND confirmation_name_digest = ?
+           AND state = 'approved' AND consumed_at IS NULL),
+        (SELECT owner_id FROM automation_erasure_authorizations
+         WHERE id = ? AND automation_id = ? AND owner_id = ? AND workspace_id = ?
+           AND automation_revision = ? AND confirmation_name_digest = ?
+           AND state = 'approved' AND consumed_at IS NULL),
+        NULL, NULL, 'automation_deleted', 'success', NULL, ?, ?
+      )`,
+    ).bind(
+      operationId,
+      authorizationId,
+      automationId,
+      actor.ownerId,
+      actor.workspaceId,
+      input.expectedRevision,
+      confirmationNameDigest,
+      authorizationId,
+      automationId,
+      actor.ownerId,
+      actor.workspaceId,
+      input.expectedRevision,
+      confirmationNameDigest,
+      JSON.stringify({
+        automationId,
+        authorizationId,
+        automationRevision: input.expectedRevision,
+        confirmationNameDigest,
+        dataRemoved: true,
+      }),
+      now,
+    ),
     d1.prepare(
       `DELETE FROM delivery_attempts
        WHERE target_id IN (SELECT id FROM delivery_targets WHERE automation_id = ?)`,
@@ -426,6 +570,10 @@ export async function deleteAutomationPermanently(
     ).bind(automationId),
     d1.prepare("DELETE FROM execution_runs WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM run_intents WHERE automation_id = ?").bind(automationId),
+    d1.prepare(
+      `DELETE FROM schedule_trigger_definition_versions
+       WHERE trigger_id IN (SELECT id FROM automation_triggers WHERE automation_id = ?)`,
+    ).bind(automationId),
     d1.prepare("DELETE FROM automation_triggers WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM delivery_targets WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM evaluation_suites WHERE automation_id = ?").bind(automationId),
@@ -440,18 +588,42 @@ export async function deleteAutomationPermanently(
     d1.prepare("DELETE FROM prompt_versions WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM operation_events WHERE automation_id = ?").bind(automationId),
     d1.prepare("DELETE FROM data_lifecycle_jobs WHERE automation_id = ?").bind(automationId),
-    d1.prepare("DELETE FROM automations WHERE id = ? AND owner_id = ? AND workspace_id = ?")
-      .bind(automationId, actor.ownerId, actor.workspaceId),
     d1.prepare(
-      `INSERT INTO operation_events (
-        id, workspace_id, owner_id, automation_id, run_id,
-        event_type, outcome, duration_ms, metadata_json, created_at
-      ) VALUES (?, ?, ?, NULL, NULL, 'automation_deleted', 'success', NULL, ?, ?)`,
+      `UPDATE automation_erasure_authorizations
+       SET state = 'consumed', consumed_by_id = ?, consumed_at = ?
+       WHERE id = ? AND automation_id = ? AND owner_id = ? AND workspace_id = ?
+         AND automation_revision = ? AND confirmation_name_digest = ?
+         AND state = 'approved' AND consumed_at IS NULL`,
     ).bind(
-      createId("operation"),
-      actor.workspaceId,
       actor.ownerId,
-      JSON.stringify({ dataRemoved: true }),
+      now,
+      authorizationId,
+      automationId,
+      actor.ownerId,
+      actor.workspaceId,
+      input.expectedRevision,
+      confirmationNameDigest,
+    ),
+    d1.prepare(
+      `DELETE FROM automations
+       WHERE id = ? AND owner_id = ? AND workspace_id = ? AND revision = ?
+         AND EXISTS (
+           SELECT 1 FROM automation_erasure_authorizations
+           WHERE id = ? AND automation_id = automations.id
+             AND owner_id = automations.owner_id
+             AND workspace_id = automations.workspace_id
+             AND automation_revision = automations.revision
+             AND confirmation_name_digest = ?
+             AND state = 'consumed' AND consumed_by_id = ? AND consumed_at = ?
+         )`,
+    ).bind(
+      automationId,
+      actor.ownerId,
+      actor.workspaceId,
+      input.expectedRevision,
+      authorizationId,
+      confirmationNameDigest,
+      actor.ownerId,
       now,
     ),
   ]);
@@ -546,11 +718,17 @@ export async function runRetentionSweep(
        WHERE status IN ('resolved','ignored') AND resolved_at < ?`,
     ).bind(attentionCutoff),
   ]);
+  const schedulerRetention = await purgeSchedulerTickObservations({
+    d1,
+    now,
+    retentionDaysValue: getRuntimeEnv().SCHEDIO_SCHEDULER_OBSERVATION_RETENTION_DAYS,
+  });
 
   return {
     purgedRawOutputs,
     purgedOperationEvents: operationsResult.meta.changes,
     purgedAttentionItems: attentionResult.meta.changes,
+    ...schedulerRetention,
     completedAt: now.toISOString(),
   };
 }

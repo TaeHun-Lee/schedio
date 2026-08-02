@@ -365,15 +365,91 @@ export function validateSchemaDefinition(schema: JsonSchema) {
   return issues;
 }
 
+function asciiRangeCategory(value: string) {
+  if (/^[0-9]$/.test(value)) return "digit";
+  if (/^[A-Z]$/.test(value)) return "upper";
+  if (/^[a-z]$/.test(value)) return "lower";
+  return undefined;
+}
+
+function validatePortableCharacterClass(content: string) {
+  const body = content.startsWith("^") ? content.slice(1) : content;
+  if (!body || body.includes("[") || body.includes("]")) {
+    return "문자 클래스가 올바르지 않습니다.";
+  }
+  for (let index = 0; index < body.length; index += 1) {
+    if (body[index] !== "-" || index === 0 || index === body.length - 1) continue;
+    const start = body[index - 1]!;
+    const end = body[index + 1]!;
+    const category = asciiRangeCategory(start);
+    if (!category || category !== asciiRangeCategory(end) || start > end) {
+      return "문자 클래스 범위는 오름차순 ASCII 영문자 또는 숫자여야 합니다.";
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Portable persistence-boundary pattern subset shared with migration 0018.
+ * It intentionally excludes escapes, groups, alternation and range quantifiers,
+ * whose JavaScript semantics cannot be reproduced safely by SQLite. Literals,
+ * dot, character classes, anchors, ?, *, + and exact {n} counts remain supported.
+ */
 function validateSafePattern(pattern: string) {
-  if (pattern.length > schemaLimits.maxPatternLength) {
+  if (pattern.includes("\u0000")) {
+    return "U+0000 문자는 정규식에 사용할 수 없습니다.";
+  }
+  if ([...pattern].length > schemaLimits.maxPatternLength) {
     return `정규식은 ${schemaLimits.maxPatternLength}자를 넘을 수 없습니다.`;
   }
-  if (/\\[1-9]/.test(pattern) || /\(\?[=!<]/.test(pattern)) {
-    return "역참조와 lookaround 정규식은 지원하지 않습니다.";
+  if (pattern.includes("\\") || /[()|]/.test(pattern)) {
+    return "이스케이프, 그룹 반복, lookaround, 역참조 및 alternation 정규식은 지원하지 않습니다.";
   }
-  if (/\([^)]*[+*][^)]*\)[+*{]/.test(pattern) || /(?:\.\*|\.\+){2,}/.test(pattern)) {
-    return "중첩되거나 중복된 무제한 반복 정규식은 지원하지 않습니다.";
+  if ([".*.*", ".*.+", ".+.*", ".+.+"].some((value) => pattern.includes(value))) {
+    return "반복된 dot-wildcard 정규식은 지원하지 않습니다.";
+  }
+
+  let canQuantify = false;
+  for (let index = 0; index < pattern.length; index += 1) {
+    const value = pattern[index]!;
+    if (value === "^") {
+      if (index !== 0) return "^ 앵커는 정규식 시작에만 사용할 수 있습니다.";
+      canQuantify = false;
+      continue;
+    }
+    if (value === "$") {
+      if (index !== pattern.length - 1) return "$ 앵커는 정규식 끝에만 사용할 수 있습니다.";
+      canQuantify = false;
+      continue;
+    }
+    if (value === "[") {
+      const end = pattern.indexOf("]", index + 1);
+      if (end < 0) return "문자 클래스가 닫히지 않았습니다.";
+      const issue = validatePortableCharacterClass(pattern.slice(index + 1, end));
+      if (issue) return issue;
+      index = end;
+      canQuantify = true;
+      continue;
+    }
+    if (value === "]" || value === "}") return "정규식 구분자가 올바르지 않습니다.";
+    if (value === "*" || value === "+" || value === "?") {
+      if (!canQuantify) return "반복 연산자의 위치가 올바르지 않습니다.";
+      canQuantify = false;
+      continue;
+    }
+    if (value === "{") {
+      if (!canQuantify) return "반복 연산자의 위치가 올바르지 않습니다.";
+      const end = pattern.indexOf("}", index + 1);
+      if (end < 0) return "정확 반복 연산자가 닫히지 않았습니다.";
+      const count = pattern.slice(index + 1, end);
+      if (!/^(?:0|[1-9][0-9]{0,3})$/.test(count)) {
+        return "정확 반복은 0부터 네 자리 정수인 {n} 형식이어야 합니다.";
+      }
+      index = end;
+      canQuantify = false;
+      continue;
+    }
+    canQuantify = true;
   }
   try {
     new RegExp(pattern, "u");

@@ -57,6 +57,160 @@
       "when": 1785080101823,
       "tag": "0007_charming_blackheart",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1785252420840,
+      "tag": "0008_schedule_trigger_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1785255586441,
+      "tag": "0009_mushy_komodo",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1785259543932,
+      "tag": "0010_schedule_dispatch_lineage_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1785263108126,
+      "tag": "0011_curious_wrecking_crew",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1785277797689,
+      "tag": "0012_chubby_morgan_stark",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1785283648668,
+      "tag": "0013_steep_dagger",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1785292493765,
+      "tag": "0014_cute_scorpion",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1785299200000,
+      "tag": "0015_memory_ui_contract_v2",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1785304349477,
+      "tag": "0016_memory_ui_contract_v3",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1785310924809,
+      "tag": "0017_memory_ui_contract_v4",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1785316150915,
+      "tag": "0018_memory_ui_contract_v5",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1785323395081,
+      "tag": "0019_result_artifact_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1785330451494,
+      "tag": "0020_result_artifact_raw_purge",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1785337806598,
+      "tag": "0021_needy_tomas",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1785339844234,
+      "tag": "0022_scheduler_tick_observation_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1785343500000,
+      "tag": "0023_scheduler_tick_observation_nul_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1785343638387,
+      "tag": "0024_compiler_input_lineage",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1785345000000,
+      "tag": "0025_compiler_input_lineage_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1785347272091,
+      "tag": "0026_declarative_publication_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1785347424730,
+      "tag": "0027_compiler_input_semantic_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1785349269967,
+      "tag": "0028_declarative_publication_policy_persistence_parity",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1785350557188,
+      "tag": "0029_declarative_publication_policy_text_storage",
+      "breakpoints": true
     }
   ]
 }

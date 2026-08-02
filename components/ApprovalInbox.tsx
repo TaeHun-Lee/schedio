@@ -4,28 +4,41 @@ import { ArchiveX, Check, GitCompareArrows, LoaderCircle, RefreshCcw, X } from "
 import { useCallback, useEffect, useState } from "react";
 import { schedioApi } from "@/lib/client/schedioApi";
 import type { ApprovalInboxItem } from "@/types/platform";
+import { AccessibleActionSheet } from "./AccessibleActionSheet";
+
+type ApprovalRequestState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; items: ApprovalInboxItem[] };
 
 export function ApprovalInbox({
   onChanged,
   onMessage,
+  refreshToken,
 }: {
   onChanged: (automationId: string) => Promise<void>;
   onMessage: (message: string, tone?: "success" | "error") => void;
+  refreshToken?: string;
 }) {
-  const [items, setItems] = useState<ApprovalInboxItem[]>([]);
+  const [requestState, setRequestState] = useState<ApprovalRequestState>({ status: "loading" });
+  const [selectedItem, setSelectedItem] = useState<ApprovalInboxItem>();
   const [busyId, setBusyId] = useState("");
+  const items = requestState.status === "ready" ? requestState.items : [];
   const load = useCallback(async () => {
+    setRequestState({ status: "loading" });
     try {
-      setItems((await schedioApi.approvals()).items);
+      setRequestState({ status: "ready", items: (await schedioApi.approvals()).items });
     } catch (error) {
-      onMessage(error instanceof Error ? error.message : "승인함을 불러오지 못했습니다.", "error");
+      const message = error instanceof Error ? error.message : "승인함을 불러오지 못했습니다.";
+      setRequestState({ status: "error", message });
+      onMessage(message, "error");
     }
   }, [onMessage]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timeout);
-  }, [load]);
+  }, [load, refreshToken]);
 
   async function resolve(item: ApprovalInboxItem, action: "approve" | "reject" | "rebase" | "supersede") {
     setBusyId(item.proposal.id);
@@ -34,6 +47,7 @@ export function ApprovalInbox({
       if (action === "reject") await schedioApi.rejectMemoryMutation(item.automationId, item.proposal.id);
       if (action === "rebase") await schedioApi.rebaseMemoryMutation(item.automationId, item.proposal.id);
       if (action === "supersede") await schedioApi.supersedeMemoryMutation(item.automationId, item.proposal.id);
+      setSelectedItem(undefined);
       await Promise.all([load(), onChanged(item.automationId)]);
       onMessage({
         approve: "변경 제안을 승인했습니다.",
@@ -48,17 +62,58 @@ export function ApprovalInbox({
     }
   }
 
+  const approvalActions = selectedItem ? selectedItem.proposal.status === "pending" ? (
+    <>
+      <button type="button" className="secondary-button" disabled={Boolean(busyId)} onClick={() => void resolve(selectedItem, "reject")}>
+        <X size={14} aria-hidden="true" /> 거절
+      </button>
+      <button type="button" className="primary-button" disabled={Boolean(busyId)} onClick={() => void resolve(selectedItem, "approve")}>
+        {busyId === selectedItem.proposal.id ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />} 승인
+      </button>
+      <button type="button" className="secondary-button" disabled={Boolean(busyId)} onClick={() => void resolve(selectedItem, "rebase")}>
+        <RefreshCcw size={14} aria-hidden="true" /> 현재 버전으로 재작성
+      </button>
+    </>
+  ) : (
+    <>
+      <button type="button" className="secondary-button" disabled={Boolean(busyId)} onClick={() => void resolve(selectedItem, "supersede")}>
+        <ArchiveX size={14} aria-hidden="true" /> 대체 종료
+      </button>
+      <button type="button" className="primary-button" disabled={Boolean(busyId)} onClick={() => void resolve(selectedItem, "rebase")}>
+        {busyId === selectedItem.proposal.id ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : <RefreshCcw size={14} aria-hidden="true" />} 현재 버전으로 재작성
+      </button>
+    </>
+  ) : null;
+
   return (
-    <section className="panel approval-inbox" aria-labelledby="approval-inbox-title">
+    <section
+      className="panel approval-inbox"
+      aria-labelledby="approval-inbox-title"
+      aria-busy={requestState.status === "loading"}
+    >
       <header>
         <div>
           <span>Approval Inbox</span>
           <h2 id="approval-inbox-title">메모리 변경 승인함</h2>
         </div>
-        <strong>{items.length}건</strong>
+        <strong>{requestState.status === "ready" ? `${items.length}건` : "—"}</strong>
       </header>
-      {items.length ? (
-        <div className="approval-inbox-list">
+
+      {requestState.status === "loading" ? (
+        <div className="approval-request-state" role="status" data-testid="approval-loading">
+          <LoaderCircle className="spin" size={18} aria-hidden="true" />
+          <p>승인할 변경 제안을 불러오는 중입니다.</p>
+        </div>
+      ) : requestState.status === "error" ? (
+        <div className="approval-request-state approval-request-error" role="alert" data-testid="approval-error">
+          <p>승인함을 불러오지 못했습니다. 저장된 제안이 없다고 간주하지 않습니다.</p>
+          <small>{requestState.message}</small>
+          <button className="secondary-button" type="button" onClick={() => void load()}>
+            <RefreshCcw size={15} aria-hidden="true" /> 다시 시도
+          </button>
+        </div>
+      ) : items.length ? (
+        <div className="approval-inbox-list" data-testid="approval-populated">
           {items.map((item) => (
             <article key={item.proposal.id} className="approval-inbox-item">
               <div>
@@ -72,40 +127,39 @@ export function ApprovalInbox({
                 <p>만료 {new Date(item.proposal.expiresAt).toLocaleString("ko-KR")}</p>
                 {item.proposal.conflictReason ? <p role="alert">충돌: {item.proposal.conflictReason}</p> : null}
               </div>
-              <details>
-                <summary><GitCompareArrows size={14} aria-hidden="true" /> 전후 diff와 프롬프트 영향</summary>
-                <pre>{JSON.stringify({
-                  before: item.proposal.preview.before,
-                  after: item.proposal.preview.after,
-                  promptImpact: item.proposal.preview.promptImpact,
-                }, null, 2)}</pre>
-              </details>
-              {item.proposal.status === "pending" ? (
-                <div className="approval-inbox-actions">
-                  <button type="button" className="secondary-button" disabled={Boolean(busyId)} onClick={() => void resolve(item, "reject")}>
-                    <X size={14} aria-hidden="true" /> 거절
-                  </button>
-                  <button type="button" className="primary-button" disabled={Boolean(busyId)} onClick={() => void resolve(item, "approve")}>
-                    {busyId === item.proposal.id ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />} 승인
-                  </button>
-                  <button type="button" className="secondary-button" disabled={Boolean(busyId)} onClick={() => void resolve(item, "rebase")}>
-                    <RefreshCcw size={14} aria-hidden="true" /> 현재 버전으로 재작성
-                  </button>
-                </div>
-              ) : (
-                <div className="approval-inbox-actions">
-                  <button type="button" className="secondary-button" disabled={Boolean(busyId)} onClick={() => void resolve(item, "supersede")}>
-                    <ArchiveX size={14} aria-hidden="true" /> 대체 종료
-                  </button>
-                  <button type="button" className="primary-button" disabled={Boolean(busyId)} onClick={() => void resolve(item, "rebase")}>
-                    {busyId === item.proposal.id ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : <RefreshCcw size={14} aria-hidden="true" />} 현재 버전으로 재작성
-                  </button>
-                </div>
-              )}
+              <button
+                type="button"
+                className="secondary-button approval-diff-trigger"
+                aria-haspopup="dialog"
+                onClick={() => setSelectedItem(item)}
+              >
+                <GitCompareArrows size={14} aria-hidden="true" /> 전후 diff와 승인 열기
+              </button>
             </article>
           ))}
         </div>
-      ) : <p className="empty-state">검토할 메모리 변경 제안이 없습니다.</p>}
+      ) : (
+        <p className="empty-state" data-testid="approval-empty">검토할 메모리 변경 제안이 없습니다.</p>
+      )}
+
+      {selectedItem ? (
+        <AccessibleActionSheet
+          title={`${selectedItem.automationName} 변경 제안`}
+          description={`${selectedItem.proposal.proposalType} · ${selectedItem.proposal.status} · ${selectedItem.proposal.preview.summary}`}
+          onClose={() => setSelectedItem(undefined)}
+          testId="approval-diff-sheet"
+          footer={approvalActions}
+        >
+          <div className="approval-diff-content">
+            <p>{selectedItem.proposal.preview.promptImpact}</p>
+            <pre>{JSON.stringify({
+              before: selectedItem.proposal.preview.before,
+              after: selectedItem.proposal.preview.after,
+              promptImpact: selectedItem.proposal.preview.promptImpact,
+            }, null, 2)}</pre>
+          </div>
+        </AccessibleActionSheet>
+      ) : null}
     </section>
   );
 }

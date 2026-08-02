@@ -8,7 +8,7 @@
       "binding": "DB",
       "database_name": "schedio-restore-rehearsal",
       "database_id": "00000000-0000-4000-8000-000000000001",
-      "migrations_dir": "../drizzle"
+      "migrations_dir": "../migrations/epoch-0002/forward"
     }
   ]
 }

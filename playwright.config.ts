@@ -29,7 +29,7 @@ export default defineConfig({
   ],
   webServer: {
     command:
-      "npx wrangler d1 migrations apply site-creator-d1 --local --config dist/server/wrangler.json && npx wrangler dev --local --port 3222 --config dist/server/wrangler.json --var SCHEDIO_SIMULATOR_MODE:enabled",
+      "node scripts/migration-epoch/d1-cli.mjs migrate --local --ephemeral-empty-approved && npx wrangler dev --local --port 3222 --config dist/server/wrangler.json --var SCHEDIO_SIMULATOR_MODE:enabled",
     url: "http://127.0.0.1:3222/api/dashboard",
     reuseExistingServer: false,
     timeout: 120_000,

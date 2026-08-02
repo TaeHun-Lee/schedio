@@ -46,3 +46,11 @@ next-env.d.ts
 /.wrangler/
 /outputs/
 /work/
+
+# local self-host migration/runtime state
+/.schedio-migration-plans/
+/.schedio-selfhost/
+
+# generated Graphify caches and dated snapshots; canonical graph outputs stay tracked
+/graphify-out/cache/
+/graphify-out/????-??-??/

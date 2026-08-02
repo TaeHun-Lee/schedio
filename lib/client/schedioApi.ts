@@ -1,8 +1,13 @@
 import type {
   ApiErrorPayload,
+  AutomationErasureConfirmationInput,
+  AutomationErasurePreviewInput,
+  AutomationErasurePreviewPayload,
   AutomationPreviewInput,
+  AutomationPreviewPayload,
   AutomationWorkspacePayload,
   CreateAutomationInput,
+  DashboardDateRange,
   DashboardPayload,
   DomainPackDescriptor,
   ExecutionRun,
@@ -11,6 +16,8 @@ import type {
   PreviewDomainChangeInput,
   PreviewMemoryMutationInput,
   RunArtifactPayload,
+  RunEvidencePayload,
+  RunPagePayload,
   UpdateAutomationInput,
 } from "@/types/automation";
 import type {
@@ -21,8 +28,14 @@ import type {
   EvaluationFixture,
   EvaluationRun,
   EvaluationSuite,
+  CreateTriggerInput,
+  ScheduleTriggerMutationPreview,
+  ScheduleTriggerPreviewInput,
   TriggerDefinition,
+  UpdateTriggerInput,
 } from "@/types/platform";
+import type { CalendarProviderDescriptor, EvidenceAdapterDescriptor } from "@/types/domain";
+import type { AdapterOperationalMetrics } from "@/lib/adapterObservability";
 
 export class ClientApiError extends Error {
   constructor(
@@ -63,6 +76,15 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const schedioApi = {
+  operationalMetrics() {
+    return api<{ adapterMetrics: AdapterOperationalMetrics }>("/api/operations/metrics");
+  },
+  calendarProviders() {
+    return api<{ calendarProviders: CalendarProviderDescriptor[] }>("/api/calendar-providers");
+  },
+  evidenceAdapters() {
+    return api<{ evidenceAdapters: EvidenceAdapterDescriptor[] }>("/api/evidence-adapters");
+  },
   domainPacks() {
     return api<{ domainPacks: DomainPackDescriptor[] }>("/api/domain-packs");
   },
@@ -74,22 +96,19 @@ export const schedioApi = {
     return api<{ items: TriggerDefinition[] }>(`/api/automations/${id}/triggers`);
   },
 
-  createTrigger(id: string, input: {
-    triggerType: "event" | "webhook";
-    name: string;
-    missedRunPolicy: "skip" | "run_once" | "catch_up";
-    eventName?: string;
-    webhookSecret?: string;
-  }) {
+  createTrigger(id: string, input: CreateTriggerInput) {
     return api<TriggerDefinition>(`/api/automations/${id}/triggers`, { method: "POST", body: JSON.stringify(input) });
   },
 
-  updateTrigger(id: string, input: {
-    triggerId: string;
-    missedRunPolicy?: "skip" | "run_once" | "catch_up";
-    enabled?: boolean;
-  }) {
+  updateTrigger(id: string, input: UpdateTriggerInput) {
     return api<TriggerDefinition>(`/api/automations/${id}/triggers`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+
+  previewScheduleTrigger(id: string, input: ScheduleTriggerPreviewInput) {
+    return api<ScheduleTriggerMutationPreview>(`/api/automations/${id}/triggers/preview`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   },
 
   deliveries(id: string) {
@@ -124,10 +143,12 @@ export const schedioApi = {
   runEvaluationSuite(id: string) {
     return api<{ id: string; status: string; regressionCount: number; results: unknown[] }>(`/api/evaluation-suites/${id}/run`, { method: "POST" });
   },
-  dashboard(selectedId?: string) {
-    const query = selectedId
-      ? `?selected=${encodeURIComponent(selectedId)}`
-      : "";
+  dashboard(selectedId: string | undefined, range: DashboardDateRange) {
+    const params = new URLSearchParams();
+    if (selectedId) params.set("selected", selectedId);
+    params.set("from", range.from);
+    params.set("to", range.to);
+    const query = params.size ? `?${params.toString()}` : "";
     return api<DashboardPayload>(`/api/dashboard${query}`);
   },
 
@@ -136,19 +157,7 @@ export const schedioApi = {
   },
 
   previewAutomation(input: AutomationPreviewInput) {
-    return api<{
-      nextRunAt: string;
-      compiledPrompt: string;
-      scheduleLabel: string;
-      domainDefinition: AutomationWorkspacePayload["domainDefinition"];
-      memorySchema: AutomationWorkspacePayload["memorySchema"];
-      initialMemorySnapshot: AutomationWorkspacePayload["memorySnapshots"][number];
-      validation: {
-        valid: boolean;
-        recordCount: number;
-        schemaMode: "schemaless" | "json_schema";
-      };
-    }>("/api/automations/preview", {
+    return api<AutomationPreviewPayload>("/api/automations/preview", {
       method: "POST",
       body: JSON.stringify(input),
     });
@@ -175,10 +184,17 @@ export const schedioApi = {
     });
   },
 
-  deleteAutomation(id: string, input: {
-    expectedRevision: number;
-    confirmationName: string;
-  }) {
+  previewAutomationErasure(id: string, input: AutomationErasurePreviewInput) {
+    return api<AutomationErasurePreviewPayload>(
+      `/api/automations/${encodeURIComponent(id)}/erasure/preview`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  deleteAutomation(id: string, input: AutomationErasureConfirmationInput) {
     return api<void>(`/api/automations/${id}`, {
       method: "DELETE",
       body: JSON.stringify(input),
@@ -294,11 +310,12 @@ export const schedioApi = {
     });
   },
 
-  runs(id: string, cursor?: string) {
-    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-    return api<{ runs: ExecutionRun[]; nextCursor?: string }>(
-      `/api/automations/${id}/runs${query}`,
-    );
+  runs(id: string, cursor?: string, limit?: number) {
+    const searchParams = new URLSearchParams();
+    if (cursor) searchParams.set("cursor", cursor);
+    if (limit !== undefined) searchParams.set("limit", String(limit));
+    const query = searchParams.size ? `?${searchParams.toString()}` : "";
+    return api<RunPagePayload>(`/api/automations/${id}/runs${query}`);
   },
 
   retry(runId: string) {
@@ -313,8 +330,17 @@ export const schedioApi = {
     });
   },
 
-  artifact(runId: string) {
-    return api<RunArtifactPayload>(`/api/runs/${runId}/artifact`);
+  runDetail(runId: string) {
+    return api<ExecutionRun>(`/api/runs/${runId}`);
+  },
+
+  artifact(runId: string, includeRaw = false) {
+    const query = includeRaw ? "?includeRaw=1" : "";
+    return api<RunArtifactPayload>(`/api/runs/${runId}/artifact${query}`);
+  },
+
+  evidence(runId: string) {
+    return api<RunEvidencePayload>(`/api/runs/${runId}/evidence`);
   },
 
   attentionAction(

@@ -1,5 +1,6 @@
 import { AppError } from "@/lib/server/errors";
 import { getRuntimeEnv } from "@/lib/server/runtimeEnv";
+import { schedulerInternalSecretMatches } from "@/lib/schedulerInternalAuth";
 
 export interface RequestActor {
   ownerId: string;
@@ -70,5 +71,14 @@ export function requireInternalRequest(request: Request) {
   const received = request.headers.get("x-schedio-internal-key")?.trim();
   if (!expected || !received || received !== expected) {
     throw new AppError("FORBIDDEN", "허용되지 않은 내부 요청입니다.", 403);
+  }
+}
+
+/** Scheduler control-plane endpoints never inherit the localhost auth bypass. */
+export function requireSchedulerInternalRequest(request: Request) {
+  const expected = getRuntimeEnv().SCHEDIO_INTERNAL_SECRET;
+  const received = request.headers.get("x-schedio-internal-key") ?? undefined;
+  if (!schedulerInternalSecretMatches(expected, received)) {
+    throw new AppError("FORBIDDEN", "Scheduler internal authentication failed.", 403);
   }
 }

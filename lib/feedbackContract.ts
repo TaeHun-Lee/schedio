@@ -4,6 +4,7 @@ import type {
   DeclarativeFeedbackMapping,
   JsonValue,
   MemoryMutationOperation,
+  MemoryRecord,
 } from "@/types/domain";
 
 const SAFE_TEMPLATE = /{{\s*(feedback\.(?:text|structured(?:\.[A-Za-z0-9_-]+)*)|context\.(?:runId|resultItemId|capturedAt))\s*}}/g;
@@ -14,6 +15,7 @@ export interface FeedbackAdapterContext {
   resultItemId?: string;
   capturedAt: string;
   createKey: () => string;
+  records: readonly MemoryRecord[];
 }
 
 export interface AdaptedFeedback {

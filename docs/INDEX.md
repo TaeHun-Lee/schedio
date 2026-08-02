@@ -1,6 +1,6 @@
 # Schedio 문서 지도
 
-> 최종 갱신일: 2026-07-27
+> 최종 갱신일: 2026-08-02
 
 루트에는 저장소 설명을 위한 `README.md`와 LLM이 자동으로 발견해야 하는 `AGENTS.md`만 둔다. 설계·계약·운영·AI 작업 문서는 모두 이 디렉터리에서 관리한다.
 
@@ -11,6 +11,13 @@
 3. [API 계약](./API.md): 현재 HTTP 경계, 전체 route 목록과 UI 기능 커버리지를 정의한다.
 4. [운영·복구 런북](./OPERATIONS.md): 마이그레이션, 보존, 장애 대응, 외부 출시 게이트를 정의한다.
 5. [아키텍처 정합성](./ARCHITECTURE_CONFORMANCE.md): 설계와 현재 구현의 추적 결과 및 알려진 예외를 기록한다.
+
+## Canonical 구현 판정과 migration epoch 승인 경계
+
+- [Blueprint 구현 원장](./ai/BLUEPRINT_IMPLEMENTATION_LEDGER.md): 55개 canonical ID의 현재 상태를 §§2~7에서 ID별 한 번만 정의한다. 현재 분포는 `충족` 46, `부분` 4, `외부 미검증` 4, `비목표 유지` 1이며 뒤의 검수 절은 연대기다.
+- [Migration epoch baseline·cutover](./ai/MIGRATION_EPOCH_CUTOVER_DESIGN.md): 기존 `0000`~`0029`와 epoch-0001을 봉인하고 epoch-0002 predecessor manifest·`1200` current state, four-hash planner, D1/self-host runner와 BP-C01/C04/E09/E10 DB 계약을 구현한 현재 설계·운영 경계다. 로컬 구현과 fixed review는 닫혔지만 실제 DB별 inspect, exact plan, apply, binding cutover와 관찰 기간 뒤 old DB 폐기는 수행·승인되지 않았으며 각각 별도 승인이 필요하다.
+
+Portfolio/IT Pack integration 2/2와 O03 hard-cost·adapter/pre-snapshot 관측 ACCEPT는 로컬 테스트 증거다. live provider/model·actual charged cost·remote staging/Pi를 대신하지 않으므로 BP-E05/E11/P01/P02의 `부분`과 BP-O02/O03/O04/O06의 `외부 미검증` 상태를 유지한다.
 
 ## LLM 작업 구조
 
