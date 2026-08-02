@@ -43,9 +43,6 @@
 /drizzle/meta/
 /migrations/**/meta/
 
-# Standalone sample application, not part of Schedio's runtime architecture.
-/examples/
-
 # Static binary/icon assets do not provide useful code relationships.
 /public/*.svg
 /public/*.png

@@ -8,7 +8,7 @@
 
 ## 1. 목적과 비목표
 
-이 문서는 [Blueprint 구현 원장](./BLUEPRINT_IMPLEMENTATION_LEDGER.md)에 기록된 fresh D1 `0025` expression-depth 예외를 해소하는 migration epoch 구현과 전환 경계를 정의한다. 현재 파일과 실행 경로를 다시 감사한 결과를 바탕으로 다음만 결정한다.
+이 문서는 [Blueprint 구현 원장](../implementation/BLUEPRINT_IMPLEMENTATION_LEDGER.md)에 기록된 fresh D1 `0025` expression-depth 예외를 해소하는 migration epoch 구현과 전환 경계를 정의한다. 현재 파일과 실행 경로를 다시 감사한 결과를 바탕으로 다음만 결정한다.
 
 - 기존 [legacy migration 디렉터리](../../drizzle)를 byte-for-byte 봉인한다.
 - 빈 DB는 oversized `0025`를 재생하지 않는 epoch baseline에서 시작한다.

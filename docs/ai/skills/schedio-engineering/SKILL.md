@@ -13,11 +13,11 @@ Apply Schedio's product contract and universal runtime invariants through a boun
 2. Treat the user's request and explicitly referenced documents as the complete scope. Do not invent adjacent features or cleanup.
 3. Inspect the working tree and preserve unrelated user changes.
 4. Read only the references required by the task:
-   - Product behavior and completion criteria: [SCHEDIO_CORE_DESIGN.md](../../../SCHEDIO_CORE_DESIGN.md)
-   - Domain, memory, evidence, result, and runtime invariants: [UNIVERSAL_RUNTIME_ARCHITECTURE.md](../../../UNIVERSAL_RUNTIME_ARCHITECTURE.md)
-   - HTTP contracts and UI coverage: [API.md](../../../API.md)
-   - Deployment, migration, retention, and incidents: [OPERATIONS.md](../../../OPERATIONS.md)
-   - Current implementation alignment and known exceptions: [ARCHITECTURE_CONFORMANCE.md](../../../ARCHITECTURE_CONFORMANCE.md)
+   - Product behavior and completion criteria: [SCHEDIO_CORE_DESIGN.md](../../../product/SCHEDIO_CORE_DESIGN.md)
+   - Domain, memory, evidence, result, and runtime invariants: [UNIVERSAL_RUNTIME_ARCHITECTURE.md](../../../architecture/UNIVERSAL_RUNTIME_ARCHITECTURE.md)
+   - HTTP contracts and UI coverage: [API.md](../../../reference/API.md)
+   - Deployment, migration, retention, and incidents: [OPERATIONS.md](../../../reference/OPERATIONS.md)
+   - Current implementation alignment and known exceptions: [ARCHITECTURE_CONFORMANCE.md](../../../architecture/ARCHITECTURE_CONFORMANCE.md)
 5. Follow the execution protocol in [HARNESS.md](../../HARNESS.md).
 
 ## Preserve architectural invariants
@@ -51,7 +51,7 @@ For each independently verifiable slice:
 - Product UI behavior: run the relevant Playwright scenario; include mobile, keyboard, and accessibility checks when affected.
 - Cross-cutting or completion work: run `npm test` and `npm run test:security`.
 
-Do not describe simulator results as live-model or staging release evidence. Follow `docs/OPERATIONS.md` for those gates.
+Do not describe simulator results as live-model or staging release evidence. Follow `docs/reference/OPERATIONS.md` for those gates.
 
 ## Hand off clearly
 

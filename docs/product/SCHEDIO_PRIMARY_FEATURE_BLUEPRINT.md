@@ -3,7 +3,7 @@
 > 기준일: 2026-07-28  
 > 기준 커밋: `f6be8c0`  
 > 분석 범위: 제품 설계, 타입, D1 스키마, API, 예약 실행, 프롬프트, 메모리, 근거 수집, 결과 검증, 제품 UI, 단위·통합·E2E 테스트, 현재 Raspberry Pi 실행 구성  
-> 상위 계약: [코어 제품 설계](./docs/SCHEDIO_CORE_DESIGN.md), [범용 런타임 아키텍처](./docs/UNIVERSAL_RUNTIME_ARCHITECTURE.md), [API 계약](./docs/API.md), [운영 런북](./docs/OPERATIONS.md)
+> 상위 계약: [코어 제품 설계](./SCHEDIO_CORE_DESIGN.md), [범용 런타임 아키텍처](../architecture/UNIVERSAL_RUNTIME_ARCHITECTURE.md), [API 계약](../reference/API.md), [운영 런북](../reference/OPERATIONS.md)
 
 ## 1. 최종 판정
 
@@ -550,11 +550,11 @@ schedule API나 UI가 `market=KR` 같은 업무 값을 해석해서는 안 된�
 
 구현 작업을 시작할 때 다음 문서를 함께 갱신해야 한다.
 
-- `docs/ARCHITECTURE_CONFORMANCE.md`: 현재 “주 기능 부합”을 단일 일정·simulator 폐쇄 루프 범위로 한정하고 input adapter, 복수 schedule과 최신 근거 예외를 기록
-- `docs/UNIVERSAL_RUNTIME_ARCHITECTURE.md`: 실제 multi-trigger lineage와 Evidence Adapter Registry 계약 반영
-- `docs/API.md`: trigger API가 현재 event/webhook만 추가할 수 있다는 현 상태와 목표 schedule 지원을 구분
-- `docs/SCHEDIO_CORE_DESIGN.md`: 예약 실행 완료 표기를 단일 기본 일정 범위로 좁히고 새 완료 기준 추가
-- `docs/OPERATIONS.md`: self-host scheduler 배포 자산, heartbeat와 실모델 금융·IT 리허설 추가
+- `docs/architecture/ARCHITECTURE_CONFORMANCE.md`: 현재 “주 기능 부합”을 단일 일정·simulator 폐쇄 루프 범위로 한정하고 input adapter, 복수 schedule과 최신 근거 예외를 기록
+- `docs/architecture/UNIVERSAL_RUNTIME_ARCHITECTURE.md`: 실제 multi-trigger lineage와 Evidence Adapter Registry 계약 반영
+- `docs/reference/API.md`: trigger API가 현재 event/webhook만 추가할 수 있다는 현 상태와 목표 schedule 지원을 구분
+- `docs/product/SCHEDIO_CORE_DESIGN.md`: 예약 실행 완료 표기를 단일 기본 일정 범위로 좁히고 새 완료 기준 추가
+- `docs/reference/OPERATIONS.md`: self-host scheduler 배포 자산, heartbeat와 실모델 금융·IT 리허설 추가
 
 현재 설계 문서의 “범용 폐쇄 루프 구현 완료”는 거짓이 아니지만, 사용자가 이번에 정의한 **복수 시장 시점 + 최신 근거 + 포트폴리오 편집 + 신뢰 가능한 도메인 리포트** 완료를 의미하지는 않는다.
 

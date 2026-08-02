@@ -9,7 +9,7 @@
   - `worker/**` and `scripts/**`: Cloudflare/self-host runtime and migration/scheduler tooling.
   - `tests/**`: contract, unit, integration, and Playwright/E2E coverage.
 - Runtime relationship: API/UI entrypoints -> server services and validation -> universal kernel, registries, evidence/prompt/result components -> repositories/D1 and model/delivery adapters. Domain packs are resolved through the domain registry; core execution stays domain-agnostic.
-- Governing documents, in authority order: `docs/SCHEDIO_CORE_DESIGN.md`, `docs/UNIVERSAL_RUNTIME_ARCHITECTURE.md`, `docs/API.md`, `docs/OPERATIONS.md`, `docs/ARCHITECTURE_CONFORMANCE.md`, with `docs/INDEX.md` as the map and `docs/ai/HARNESS.md` as the execution protocol.
+- Governing documents, in authority order: `docs/product/SCHEDIO_CORE_DESIGN.md`, `docs/architecture/UNIVERSAL_RUNTIME_ARCHITECTURE.md`, `docs/reference/API.md`, `docs/reference/OPERATIONS.md`, `docs/architecture/ARCHITECTURE_CONFORMANCE.md`, with `docs/INDEX.md` as the map and `docs/ai/HARNESS.md` as the execution protocol.
 - Preserve: universal memory kernel; server preview followed by explicit proposal approval; append-only history; pinned execution inputs; fail-closed behavior for missing/invalid/stale/unauthorized inputs; forward-only migrations.
 - Core code and core D1 tables must not gain business-domain branches or dedicated finance/news/technology/portfolio structures. Domain behavior belongs in versioned DomainDefinition/DomainPack declarations and registered capabilities.
 - For repository-wide architecture and module relationships use Graphify first. For exact symbol definitions/references and code edits use Serena; do not duplicate the same question across both tools.

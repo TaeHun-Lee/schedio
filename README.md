@@ -47,16 +47,17 @@ npm test
 npm run test:security
 ```
 
-`npm test`는 TypeScript, ESLint, 단위 테스트, 프로덕션 빌드, 로컬 D1/R2 통합 테스트, 데스크톱·모바일 Playwright E2E와 axe 접근성 검사를 순서대로 실행합니다. 실제 모델·원격 스테이징 출시는 별도 자격 증명과 환경에서 [운영·복구 런북](./docs/OPERATIONS.md)의 출시 리허설을 수행해야 합니다.
+`npm test`는 TypeScript, ESLint, 단위 테스트, 프로덕션 빌드, 로컬 D1/R2 통합 테스트, 데스크톱·모바일 Playwright E2E와 axe 접근성 검사를 순서대로 실행합니다. 실제 모델·원격 스테이징 출시는 별도 자격 증명과 환경에서 [운영·복구 런북](./docs/reference/OPERATIONS.md)의 출시 리허설을 수행해야 합니다.
 
 ## 주요 경로
 
 - 문서 지도: [`docs/INDEX.md`](./docs/INDEX.md)
-- 제품·완료 기준: [`docs/SCHEDIO_CORE_DESIGN.md`](./docs/SCHEDIO_CORE_DESIGN.md)
-- 범용 런타임과 확장 기능: [`docs/UNIVERSAL_RUNTIME_ARCHITECTURE.md`](./docs/UNIVERSAL_RUNTIME_ARCHITECTURE.md)
-- API 계약: [`docs/API.md`](./docs/API.md)
-- 운영·복구 런북: [`docs/OPERATIONS.md`](./docs/OPERATIONS.md)
-- 설계·구현 정합성: [`docs/ARCHITECTURE_CONFORMANCE.md`](./docs/ARCHITECTURE_CONFORMANCE.md)
+- 제품·완료 기준: [`docs/product/SCHEDIO_CORE_DESIGN.md`](./docs/product/SCHEDIO_CORE_DESIGN.md)
+- 주요 기능 Blueprint: [`docs/product/SCHEDIO_PRIMARY_FEATURE_BLUEPRINT.md`](./docs/product/SCHEDIO_PRIMARY_FEATURE_BLUEPRINT.md)
+- 범용 런타임과 확장 기능: [`docs/architecture/UNIVERSAL_RUNTIME_ARCHITECTURE.md`](./docs/architecture/UNIVERSAL_RUNTIME_ARCHITECTURE.md)
+- API 계약: [`docs/reference/API.md`](./docs/reference/API.md)
+- 운영·복구 런북: [`docs/reference/OPERATIONS.md`](./docs/reference/OPERATIONS.md)
+- 설계·구현 정합성: [`docs/architecture/ARCHITECTURE_CONFORMANCE.md`](./docs/architecture/ARCHITECTURE_CONFORMANCE.md)
 - LLM 작업 하네스: [`docs/ai/HARNESS.md`](./docs/ai/HARNESS.md)
 - 프로젝트 skill: [`docs/ai/skills/schedio-engineering/SKILL.md`](./docs/ai/skills/schedio-engineering/SKILL.md)
 - 도메인 타입: `types/automation.ts`

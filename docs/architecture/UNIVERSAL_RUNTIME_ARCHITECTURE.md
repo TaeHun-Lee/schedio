@@ -93,4 +93,4 @@ D1 migration은 forward-only다. immutable history와 accepted artifact는 updat
 - blueprint의 나머지 Predefined Pack과 실제 외부 주문/업무 실행
 - 원격 D1/R2 staging migration, 배포, 복구와 rollback 리허설
 
-로컬 simulator와 fixture는 계약 회귀 증거이며 위 외부 게이트의 대체물이 아니다. 현재 HTTP 계약은 [API.md](./API.md), 알려진 판정 예외는 [ARCHITECTURE_CONFORMANCE.md](./ARCHITECTURE_CONFORMANCE.md)를 따른다.
+로컬 simulator와 fixture는 계약 회귀 증거이며 위 외부 게이트의 대체물이 아니다. 현재 HTTP 계약은 [API.md](../reference/API.md), 알려진 판정 예외는 [ARCHITECTURE_CONFORMANCE.md](./ARCHITECTURE_CONFORMANCE.md)를 따른다.

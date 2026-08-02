@@ -602,7 +602,7 @@ flowchart TD
 - `user_update_memory_record_events`
 - `attention_items`
 
-`memory_items`와 `memory_events`는 기존 클라이언트를 위한 호환 계층이다. 신규 변경과 감사의 기준은 범용 메모리 커널 테이블이다. 전체 운영 테이블 목록과 마이그레이션 순서는 [운영 문서](./OPERATIONS.md)를 따른다.
+`memory_items`와 `memory_events`는 기존 클라이언트를 위한 호환 계층이다. 신규 변경과 감사의 기준은 범용 메모리 커널 테이블이다. 전체 운영 테이블 목록과 마이그레이션 순서는 [운영 문서](../reference/OPERATIONS.md)를 따른다.
 
 ### 10.2 R2
 
@@ -1035,4 +1035,4 @@ flowchart LR
 - versioned golden Evaluation Harness
 - 비동기 R2 export와 R2 삭제 tombstone 작업
 
-구현 상세와 불변 조건은 [UNIVERSAL_RUNTIME_ARCHITECTURE.md](./UNIVERSAL_RUNTIME_ARCHITECTURE.md)를 기술 명세로 함께 사용한다. 현재 구현과 알려진 호환 예외는 [ARCHITECTURE_CONFORMANCE.md](./ARCHITECTURE_CONFORMANCE.md)에서 추적한다.
+구현 상세와 불변 조건은 [UNIVERSAL_RUNTIME_ARCHITECTURE.md](../architecture/UNIVERSAL_RUNTIME_ARCHITECTURE.md)를 기술 명세로 함께 사용한다. 현재 구현과 알려진 호환 예외는 [ARCHITECTURE_CONFORMANCE.md](../architecture/ARCHITECTURE_CONFORMANCE.md)에서 추적한다.

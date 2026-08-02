@@ -1370,53 +1370,18 @@
     "semantic_hash": "fb4d2301f19b30679fa963e5ac40eb24"
   },
   "README.md": {
-    "mtime": 1785408513.4903054,
-    "ast_hash": "137f0609427e1936811e54f3f6b12663",
-    "semantic_hash": ""
-  },
-  "SCHEDIO_PRIMARY_FEATURE_BLUEPRINT.md": {
-    "mtime": 1785244876.8652124,
-    "ast_hash": "2f8b7318d0dd01855159cf453a17b731",
-    "semantic_hash": ""
-  },
-  "docs/API.md": {
-    "mtime": 1785421482.8563273,
-    "ast_hash": "c8a6a8ec9431e70fdceb4c8c7a544bd3",
-    "semantic_hash": ""
-  },
-  "docs/ARCHITECTURE_CONFORMANCE.md": {
-    "mtime": 1785653823.2532845,
-    "ast_hash": "2e567e98f53db0e092e39259b793c7ab",
+    "mtime": 1785684342.9905236,
+    "ast_hash": "22be976dec4612a579c0e5cea741acae",
     "semantic_hash": ""
   },
   "docs/INDEX.md": {
-    "mtime": 1785653752.3789952,
-    "ast_hash": "356c9c4ad165f6e22a52e567da4f6e57",
-    "semantic_hash": ""
-  },
-  "docs/OPERATIONS.md": {
-    "mtime": 1785653776.0740721,
-    "ast_hash": "14dadc794cf6db8eb79509135b9163c2",
-    "semantic_hash": ""
-  },
-  "docs/SCHEDIO_CORE_DESIGN.md": {
-    "mtime": 1785393599.040511,
-    "ast_hash": "70025fdd5329e251f5757315b4f59e84",
-    "semantic_hash": ""
-  },
-  "docs/UNIVERSAL_RUNTIME_ARCHITECTURE.md": {
-    "mtime": 1785650366.5225773,
-    "ast_hash": "6755677773e80a2354ffd0bfcffec4ea",
-    "semantic_hash": ""
-  },
-  "docs/ai/BLUEPRINT_IMPLEMENTATION_LEDGER.md": {
-    "mtime": 1785653495.944057,
-    "ast_hash": "6086a59e665f1486b1c723f79c8b72d8",
+    "mtime": 1785684418.8163612,
+    "ast_hash": "dbabb16d4eb628ead76abdd70d777c70",
     "semantic_hash": ""
   },
   "docs/ai/MIGRATION_EPOCH_CUTOVER_DESIGN.md": {
-    "mtime": 1785654057.489982,
-    "ast_hash": "9a230d958e3bb07ea6ff6b6ea00f526f",
+    "mtime": 1785684343.0025556,
+    "ast_hash": "a71ded645b2c556417466abbdd739a94",
     "semantic_hash": ""
   },
   "tests/helpers/create-epoch-current-database.mjs": {
@@ -1435,8 +1400,8 @@
     "semantic_hash": ""
   },
   ".serena/memories/core.md": {
-    "mtime": 1785522320.1742055,
-    "ast_hash": "c9940c072d6059128930ad24220c1d6c",
+    "mtime": 1785684343.0060704,
+    "ast_hash": "d74413e4c9b5c1962dac4c5f5f22d9ea",
     "semantic_hash": ""
   },
   ".serena/memories/frontend/core.md": {
@@ -1492,6 +1457,41 @@
   "tests/model-cost-service.test.ts": {
     "mtime": 1785652244.0521264,
     "ast_hash": "b3f9612319fe9910ca72c4a12bdbdf1f",
+    "semantic_hash": ""
+  },
+  "docs/architecture/ARCHITECTURE_CONFORMANCE.md": {
+    "mtime": 1785684402.1724021,
+    "ast_hash": "08c17abf80190b6cb084bcf507251042",
+    "semantic_hash": ""
+  },
+  "docs/architecture/UNIVERSAL_RUNTIME_ARCHITECTURE.md": {
+    "mtime": 1785684342.9970403,
+    "ast_hash": "9ccc9061f94f279bd9d7a19295f094a3",
+    "semantic_hash": ""
+  },
+  "docs/implementation/BLUEPRINT_IMPLEMENTATION_LEDGER.md": {
+    "mtime": 1785684859.500908,
+    "ast_hash": "0657afec6c2b673eca651af59464225a",
+    "semantic_hash": ""
+  },
+  "docs/product/SCHEDIO_CORE_DESIGN.md": {
+    "mtime": 1785684342.9925232,
+    "ast_hash": "b6296e188214b6a0a2a3aa9ad6a93fdf",
+    "semantic_hash": ""
+  },
+  "docs/product/SCHEDIO_PRIMARY_FEATURE_BLUEPRINT.md": {
+    "mtime": 1785684342.9915228,
+    "ast_hash": "911c1df90e7c3c6e2af73ea48ccaad55",
+    "semantic_hash": ""
+  },
+  "docs/reference/API.md": {
+    "mtime": 1785421482.8563273,
+    "ast_hash": "c8a6a8ec9431e70fdceb4c8c7a544bd3",
+    "semantic_hash": ""
+  },
+  "docs/reference/OPERATIONS.md": {
+    "mtime": 1785684342.9990413,
+    "ast_hash": "89548cd1b5255a7b2c9687b01593cdf6",
     "semantic_hash": ""
   }
 }
