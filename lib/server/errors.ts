@@ -70,8 +70,11 @@ function assertSameOriginMutation(request: Request) {
   const expected = new URL(request.url);
   const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
   const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const expectedProto = forwardedProto === "http" || forwardedProto === "https"
+    ? forwardedProto
+    : expected.protocol.slice(0, -1);
   const expectedOrigin = forwardedHost
-    ? `${forwardedProto === "http" ? "http" : "https"}://${forwardedHost}`
+    ? `${expectedProto}://${forwardedHost}`
     : expected.origin;
   if (origin !== expectedOrigin) {
     throw new AppError("ORIGIN_MISMATCH", "허용되지 않은 출처의 변경 요청입니다.", 403);
