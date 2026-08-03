@@ -10,6 +10,7 @@ import {
 } from "@/lib/server/validation";
 import type { AutomationStatus } from "@/types/automation";
 
+const MAX_AUTOMATION_CREATE_JSON_BYTES = 2 * 1024 * 1024;
 const allowedStatuses = new Set<AutomationStatus>([
   "active",
   "paused",
@@ -35,7 +36,10 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   return routeHandler(request, async () => {
     const actor = actorFromRequest(request);
-    const input = validateCreateAutomation(await readJson(request));
+    const input = validateCreateAutomation(await readJson(
+      request,
+      MAX_AUTOMATION_CREATE_JSON_BYTES,
+    ));
     return Response.json(
       await createAutomation(actor, input),
       { status: 201 },

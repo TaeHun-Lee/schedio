@@ -54,13 +54,13 @@ const outputTemplates = new Set<OutputTemplateType>([
 ]);
 const missedRunPolicies = new Set(["skip", "run_once", "catch_up"] as const);
 
-export async function readJson<T>(request: Request): Promise<T> {
+export async function readJson<T>(request: Request, maxBytes = MAX_JSON_BYTES): Promise<T> {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
-  if (contentLength > MAX_JSON_BYTES) {
+  if (contentLength > maxBytes) {
     throw new AppError("PAYLOAD_TOO_LARGE", "요청 크기가 너무 큽니다.", 413);
   }
   const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) {
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
     throw new AppError("PAYLOAD_TOO_LARGE", "요청 크기가 너무 큽니다.", 413);
   }
   try {

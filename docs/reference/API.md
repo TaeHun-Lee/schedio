@@ -1,8 +1,8 @@
 # Schedio API 계약
 
-> 기준일: 2026-07-30
+> 기준일: 2026-08-04
 
-모든 개인 API는 workspace-auth identity로 사용자·workspace·자동화·실행 소유권을 검사한다. 모든 route 응답에는 공통 보안 header가 적용되고 오류는 공통 error envelope를 사용한다. 성공한 개인 `GET`/`HEAD` 응답과 모든 오류 응답에는 `Cache-Control: private, no-store, max-age=0`이 적용되며, 성공한 mutation 응답에는 이 cache 정책을 계약으로 약속하지 않는다. 쓰기 명령에는 same-origin 정책을 적용하고 요청 body는 64KB 상한과 필드·schema별 제한을 적용한다.
+모든 개인 API는 workspace-auth identity로 사용자·workspace·자동화·실행 소유권을 검사한다. 모든 route 응답에는 공통 보안 header가 적용되고 오류는 공통 error envelope를 사용한다. 성공한 개인 `GET`/`HEAD` 응답과 모든 오류 응답에는 `Cache-Control: private, no-store, max-age=0`이 적용되며, 성공한 mutation 응답에는 이 cache 정책을 계약으로 약속하지 않는다. 쓰기 명령에는 same-origin 정책을 적용하고 요청 body는 기본 64KB 상한과 필드·schema별 제한을 적용한다. `POST /api/automations`는 서버가 생성한 복수 일정의 최종 compiler preview를 그대로 되돌려 받아 저장 전 exact parity를 확인하므로 2MB 상한을 적용하며, 내부 필드·schema·일정 개수 제한은 동일하게 유지한다.
 
 ## 현재 제품 API 목록
 
