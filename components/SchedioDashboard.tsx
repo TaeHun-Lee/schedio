@@ -223,19 +223,19 @@ export function AdapterObservabilityPanel({
     <section className="panel attention-panel" aria-labelledby="adapter-observability-title" data-testid="adapter-observability-panel">
       <div className="attention-heading">
         <div>
-          <h2 id="adapter-observability-title">데이터 adapter 관측</h2>
-          <span>24h</span>
+          <h2 id="adapter-observability-title">데이터 수집 상태</h2>
+          <span>24시간</span>
         </div>
-        <p>정확한 adapter 버전별 수집 결과·지연·신선도입니다. 재사용 evidence는 새 시도로 계산하지 않습니다.</p>
+        <p>연결된 데이터 소스별 수집 결과, 지연과 최신성을 확인합니다. 저장된 데이터의 재사용은 새 수집으로 계산하지 않습니다.</p>
       </div>
       {state === "loading" ? (
         <div className="empty-state attention-empty-state" role="status" data-testid="adapter-observability-loading">
           <LoaderCircle className="spin" size={18} aria-hidden="true" />
-          <p>adapter 관측을 불러오는 중입니다.</p>
+          <p>데이터 수집 상태를 불러오는 중입니다.</p>
         </div>
       ) : state === "error" ? (
         <div className="empty-state attention-empty-state" role="alert" data-testid="adapter-observability-error">
-          <p>adapter 관측을 불러오지 못했습니다.</p>
+          <p>데이터 수집 상태를 불러오지 못했습니다.</p>
           <button className="secondary-button" type="button" onClick={onRetry}>다시 시도</button>
         </div>
       ) : metrics && (metrics.adapters.length || metrics.unobservedSnapshotCount) ? (
@@ -274,7 +274,7 @@ export function AdapterObservabilityPanel({
         </div>
       ) : (
         <div className="empty-state attention-empty-state" data-testid="adapter-observability-empty">
-          <p>최근 24시간에 수집된 adapter 관측이 없습니다.</p>
+          <p>최근 24시간에 새로 수집한 데이터가 없습니다.</p>
         </div>
       )}
     </section>
@@ -783,7 +783,6 @@ export function SchedioDashboard() {
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onCreateSchedule={() => setIsCreateOpen(true)}
-        viewerName={dashboard?.viewer.displayName}
         attentionCount={openAttentionCount}
         onAttentionClick={() => {
           commitProductArea("approvals");

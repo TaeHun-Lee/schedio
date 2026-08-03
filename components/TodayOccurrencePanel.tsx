@@ -94,6 +94,7 @@ function OccurrenceGroup({
   title,
   description,
   icon: Icon,
+  tone,
   occurrences,
   emptyMessage,
   onSelect,
@@ -102,22 +103,28 @@ function OccurrenceGroup({
   title: string;
   description: string;
   icon: typeof Clock3;
+  tone: "running" | "next" | "completed" | "signal";
   occurrences: DashboardOccurrence[];
   emptyMessage: string;
   onSelect: (occurrence: DashboardOccurrence) => void;
 }) {
   return (
-    <section className="panel occurrence-group" aria-labelledby={id}>
+    <section className={`panel occurrence-group occurrence-group-${tone}`} aria-labelledby={id}>
       <header>
-        <Icon size={18} aria-hidden="true" />
+        <span className="occurrence-group-icon" aria-hidden="true"><Icon size={18} /></span>
         <div><h2 id={id}>{title}</h2><p>{description}</p></div>
-        <strong>{occurrences.length}</strong>
+        <strong className="occurrence-count" aria-label={`${occurrences.length}건`}>{occurrences.length}</strong>
       </header>
       {occurrences.length ? (
         <ul>{occurrences.map((occurrence) => (
           <OccurrenceCard key={occurrence.id} occurrence={occurrence} onSelect={onSelect} />
         ))}</ul>
-      ) : <p className="empty-state compact-empty-state">{emptyMessage}</p>}
+      ) : (
+        <div className="empty-state compact-empty-state occurrence-empty-state">
+          <span className="occurrence-empty-icon" aria-hidden="true"><Icon size={20} /></span>
+          <p>{emptyMessage}</p>
+        </div>
+      )}
     </section>
   );
 }
@@ -130,14 +137,14 @@ function PendingApprovalGroup({
   onSelect: (item: DashboardPendingApproval) => void;
 }) {
   return (
-    <section className="panel occurrence-group" aria-labelledby="pending-approvals-title">
+    <section className="panel occurrence-group occurrence-group-approval" aria-labelledby="pending-approvals-title">
       <header>
-        <ShieldAlert size={18} aria-hidden="true" />
+        <span className="occurrence-group-icon" aria-hidden="true"><ShieldAlert size={18} /></span>
         <div>
           <h2 id="pending-approvals-title">승인 대기 제안</h2>
-          <p>proposal과 원본 run occurrence를 함께 식별합니다.</p>
+          <p>검토가 필요한 메모리 변경 제안을 확인하세요.</p>
         </div>
-        <strong>{items.length}</strong>
+        <strong className="occurrence-count" aria-label={`${items.length}건`}>{items.length}</strong>
       </header>
       {items.length ? (
         <ul>{items.map((item) => (
@@ -160,7 +167,12 @@ function PendingApprovalGroup({
             </button>
           </li>
         ))}</ul>
-      ) : <p className="empty-state compact-empty-state">현재 승인 대기 제안이 없습니다.</p>}
+      ) : (
+        <div className="empty-state compact-empty-state occurrence-empty-state">
+          <span className="occurrence-empty-icon" aria-hidden="true"><ShieldAlert size={20} /></span>
+          <p>현재 승인 대기 제안이 없습니다.</p>
+        </div>
+      )}
     </section>
   );
 }
@@ -196,20 +208,24 @@ export function TodayOccurrencePanel({
     <section className="today-occurrence-shell" aria-labelledby="today-occurrence-title">
       <header className="today-occurrence-heading">
         <div>
-          <span>Today</span>
+          <span className="today-heading-kicker"><i aria-hidden="true" />Today</span>
           <h1 id="today-occurrence-title">오늘의 실행과 리포트</h1>
-          <p>자동화 행이 아니라 고정된 RunIntent와 다음 expected occurrence를 기준으로 표시합니다.</p>
+          <p>오늘 처리할 실행, 새 리포트와 승인 항목을 한눈에 확인하세요.</p>
         </div>
-        <small>마지막 갱신 {new Date(generatedAt).toLocaleTimeString("ko-KR")}</small>
+        <small className="today-refresh-time">
+          <Clock3 size={14} aria-hidden="true" />
+          <span>마지막 갱신</span>
+          <strong>{new Date(generatedAt).toLocaleTimeString("ko-KR")}</strong>
+        </small>
       </header>
 
       <div className="today-summary-grid">
-        <button type="button" className="panel today-summary-card" onClick={onOpenApprovals}>
-          <ShieldAlert aria-hidden="true" />
+        <button type="button" className="panel today-summary-card summary-approval" onClick={onOpenApprovals}>
+          <span className="summary-card-icon" aria-hidden="true"><ShieldAlert /></span>
           <span><strong>승인 대기 {pendingApprovalCount}건</strong><small>메모리 변경 제안 검토</small></span>
         </button>
-        <button type="button" className="panel today-summary-card" onClick={onOpenApprovals}>
-          <AlertTriangle aria-hidden="true" />
+        <button type="button" className="panel today-summary-card summary-attention" onClick={onOpenApprovals}>
+          <span className="summary-card-icon" aria-hidden="true"><AlertTriangle /></span>
           <span><strong>주의 작업 {attentionCount}건</strong><small>실패와 복구 행동 확인</small></span>
         </button>
       </div>
@@ -220,26 +236,29 @@ export function TodayOccurrencePanel({
         <OccurrenceGroup
           id="running-occurrences-title"
           title="지금 실행 중"
-          description="queue 또는 worker가 처리 중인 정확한 occurrence"
+          description="예약 실행을 처리하고 있는 작업입니다."
           icon={LoaderCircle}
+          tone="running"
           occurrences={running}
-          emptyMessage="현재 실행 중인 occurrence가 없습니다."
+          emptyMessage="현재 실행 중인 작업이 없습니다."
           onSelect={onSelect}
         />
         <OccurrenceGroup
           id="next-occurrences-title"
           title="다음 실행 타임라인"
-          description="trigger version과 예정 시각으로 식별한 expected occurrence"
+          description="가장 가까운 예정 실행을 시간순으로 보여줍니다."
           icon={CalendarClock}
+          tone="next"
           occurrences={next}
-          emptyMessage="예정된 다음 occurrence가 없습니다."
+          emptyMessage="예정된 다음 실행이 없습니다."
           onSelect={onSelect}
         />
         <OccurrenceGroup
           id="completed-occurrences-title"
           title="오늘 완료된 리포트"
-          description="각 실행이 게시한 immutable ResultArtifact"
+          description="오늘 새로 생성된 결과 리포트입니다."
           icon={CheckCircle2}
+          tone="completed"
           occurrences={completed}
           emptyMessage="오늘 완료된 새 리포트가 없습니다."
           onSelect={onSelect}
@@ -247,10 +266,11 @@ export function TodayOccurrencePanel({
         <OccurrenceGroup
           id="occurrence-signals-title"
           title="실패·근거 상태"
-          description="실패, data-insufficient, missing과 stale을 구분합니다."
+          description="실패, 데이터 부족과 최신성 문제를 구분해 표시합니다."
           icon={FileText}
+          tone="signal"
           occurrences={signals}
-          emptyMessage="실패하거나 근거 확인이 필요한 occurrence가 없습니다."
+          emptyMessage="확인이 필요한 실행 또는 데이터 문제가 없습니다."
           onSelect={onSelect}
         />
       </div>

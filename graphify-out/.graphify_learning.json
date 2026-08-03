@@ -1,5 +1,197 @@
 {
-  "generated_at": "2026-08-02T06:46:36.174873+00:00",
-  "nodes": {},
+  "generated_at": "2026-08-03T14:40:38.322681+00:00",
+  "nodes": {
+    "components_approvalinbox": {
+      "code_fingerprint": "402d75fc86a5157fa2e4acbd5525cd75b174ffeb8abd29a071d06a97270a5463",
+      "label": "ApprovalInbox.tsx",
+      "last": "2026-08-03T13:19:32.148952+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:19:32.148952+00:00",
+          "outcome": "useful",
+          "q": "이 프로젝트의 주요 기능을 설명해"
+        }
+      ],
+      "score": 0.998699544,
+      "source_file": "components/ApprovalInbox.tsx",
+      "status": "tentative",
+      "uses": 1
+    },
+    "components_resultworkspace": {
+      "code_fingerprint": "f972fae20bd8a95ff2e269cca6ed91ce1929dc51f05b8689450b753358c0379c",
+      "label": "ResultWorkspace.tsx",
+      "last": "2026-08-03T13:19:32.148952+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:19:32.148952+00:00",
+          "outcome": "useful",
+          "q": "이 프로젝트의 주요 기능을 설명해"
+        }
+      ],
+      "score": 0.998699544,
+      "source_file": "components/ResultWorkspace.tsx",
+      "status": "tentative",
+      "uses": 1
+    },
+    "components_schediodashboard": {
+      "code_fingerprint": "68aef667b007f13762be0501a10a12967a4ed1088ea86e152be6000c075bcfae",
+      "label": "SchedioDashboard.tsx",
+      "last": "2026-08-03T13:19:32.148952+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:19:32.148952+00:00",
+          "outcome": "useful",
+          "q": "이 프로젝트의 주요 기능을 설명해"
+        }
+      ],
+      "score": 0.998699544,
+      "source_file": "components/SchedioDashboard.tsx",
+      "status": "tentative",
+      "uses": 1
+    },
+    "lib_domainpacks_portfoliotracker": {
+      "code_fingerprint": "4b349d9388c889d84cfea73f5e8a8037901b8ff2aa59c79c6049449f8a998f77",
+      "label": "portfolioTracker.ts",
+      "last": "2026-08-03T13:46:50.136544+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:46:50.136544+00:00",
+          "outcome": "useful",
+          "q": "내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?"
+        }
+      ],
+      "score": 0.999137098,
+      "source_file": "lib/domainPacks/portfolioTracker.ts",
+      "status": "tentative",
+      "uses": 1
+    },
+    "lib_domainregistry": {
+      "code_fingerprint": "63118cd5706758bae531e9509afc73e68794d53b118d881608b252043539143d",
+      "label": "domainRegistry.ts",
+      "last": "2026-08-03T13:19:32.148952+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:19:32.148952+00:00",
+          "outcome": "useful",
+          "q": "이 프로젝트의 주요 기능을 설명해"
+        }
+      ],
+      "score": 0.998699544,
+      "source_file": "lib/domainRegistry.ts",
+      "status": "tentative",
+      "uses": 1
+    },
+    "lib_evidencefabric": {
+      "code_fingerprint": "350c6aad82e321dfa57098a79dad9b3b490e5637b6107ebf8feff74dfb81f0ac",
+      "label": "evidenceFabric.ts",
+      "last": "2026-08-03T13:19:32.148952+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:19:32.148952+00:00",
+          "outcome": "useful",
+          "q": "이 프로젝트의 주요 기능을 설명해"
+        }
+      ],
+      "score": 0.998699544,
+      "source_file": "lib/evidenceFabric.ts",
+      "status": "tentative",
+      "uses": 1
+    },
+    "lib_promptcompiler": {
+      "code_fingerprint": "f6fdce669bcc70ba6c44ec9e10028cabeebd55bbc7f0a3dbd6fed8ed9a7c1ea4",
+      "label": "promptCompiler.ts",
+      "last": "2026-08-03T13:46:50.136544+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:46:50.136544+00:00",
+          "outcome": "useful",
+          "q": "내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?"
+        },
+        {
+          "date": "2026-08-03T13:19:32.148952+00:00",
+          "outcome": "useful",
+          "q": "이 프로젝트의 주요 기능을 설명해"
+        }
+      ],
+      "score": 1.997836642,
+      "source_file": "lib/promptCompiler.ts",
+      "status": "preferred",
+      "uses": 2
+    },
+    "lib_reportprojection": {
+      "code_fingerprint": "c48c26faae0ea1d6cb48204581075d03ae01f2d64ab8e398e91c4823a49539cd",
+      "label": "reportProjection.ts",
+      "last": "2026-08-03T13:46:50.136544+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:46:50.136544+00:00",
+          "outcome": "useful",
+          "q": "내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?"
+        }
+      ],
+      "score": 0.999137098,
+      "source_file": "lib/reportProjection.ts",
+      "status": "tentative",
+      "uses": 1
+    },
+    "lib_server_executionservice": {
+      "code_fingerprint": "c3c3db4469e54cf7b5ff49e9ee1a529e532c97056312877da86c3c4b814bb7d0",
+      "label": "executionService.ts",
+      "last": "2026-08-03T13:46:50.136544+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:46:50.136544+00:00",
+          "outcome": "useful",
+          "q": "내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?"
+        },
+        {
+          "date": "2026-08-03T13:19:32.148952+00:00",
+          "outcome": "useful",
+          "q": "이 프로젝트의 주요 기능을 설명해"
+        }
+      ],
+      "score": 1.997836642,
+      "source_file": "lib/server/executionService.ts",
+      "status": "preferred",
+      "uses": 2
+    },
+    "lib_server_executionservice_materializependingschedulerunintents": {
+      "code_fingerprint": "c3c3db4469e54cf7b5ff49e9ee1a529e532c97056312877da86c3c4b814bb7d0",
+      "label": "materializePendingScheduleRunIntents()",
+      "last": "2026-08-03T13:46:50.136544+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:46:50.136544+00:00",
+          "outcome": "useful",
+          "q": "내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?"
+        }
+      ],
+      "score": 0.999137098,
+      "source_file": "lib/server/executionService.ts",
+      "status": "tentative",
+      "uses": 1
+    },
+    "lib_server_memorykernelrepository": {
+      "code_fingerprint": "5abb6bf0e79ae143b515b678b45748518935ae90c564ea82f54cf776f4b2ba79",
+      "label": "memoryKernelRepository.ts",
+      "last": "2026-08-03T13:46:50.136544+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T13:46:50.136544+00:00",
+          "outcome": "useful",
+          "q": "내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?"
+        },
+        {
+          "date": "2026-08-03T13:19:32.148952+00:00",
+          "outcome": "useful",
+          "q": "이 프로젝트의 주요 기능을 설명해"
+        }
+      ],
+      "score": 1.997836642,
+      "source_file": "lib/server/memoryKernelRepository.ts",
+      "status": "preferred",
+      "uses": 2
+    }
+  },
   "version": 1
 }

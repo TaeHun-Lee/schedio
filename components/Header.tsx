@@ -4,7 +4,6 @@ interface HeaderProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
   onCreateSchedule: () => void;
-  viewerName?: string;
   attentionCount?: number;
   onAttentionClick?: () => void;
 }
@@ -13,17 +12,9 @@ export function Header({
   searchQuery,
   onSearchChange,
   onCreateSchedule,
-  viewerName = "Schedio User",
   attentionCount = 0,
   onAttentionClick,
 }: HeaderProps) {
-  const initials = viewerName
-    .split(/\s+/)
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-
   return (
     <header className="app-header">
       <div className="brand" role="img" aria-label="Schedio 홈">
@@ -56,11 +47,6 @@ export function Header({
           <Bell size={22} aria-hidden="true" />
           {attentionCount ? <span className="notification-dot" aria-hidden="true" /> : null}
         </button>
-
-        <div className="profile-button" aria-label={`${viewerName} 사용자`}>
-          <span className="avatar" aria-hidden="true">{initials || "SU"}</span>
-          <span className="profile-name">{viewerName}</span>
-        </div>
 
         <button
           className="primary-button create-button"
