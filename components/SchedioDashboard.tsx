@@ -1008,19 +1008,41 @@ export function SchedioDashboard() {
             </section>
 
             <section className="product-area approvals-area" hidden={productArea !== "approvals"} aria-label="Approvals and attention">
-            <div id="attention-inbox" tabIndex={-1}>
-              <AttentionPanel
-                items={dashboard?.attentionItems ?? []}
-                busyId={attentionBusyId}
-                onSelectSchedule={(id) => void selectAutomation(id)}
-                onAction={handleAttentionAction}
+              <header className="panel approvals-heading">
+                <div className="approvals-heading-copy">
+                  <span className="approvals-heading-icon" aria-hidden="true">
+                    <ShieldCheck size={24} />
+                  </span>
+                  <div>
+                    <span className="approvals-eyebrow">작업 센터</span>
+                    <h1>승인과 복구를 한곳에서</h1>
+                    <p>실행 오류는 원인과 복구 행동을 확인하고, 메모리 변경은 적용 전에 diff를 검토하세요.</p>
+                  </div>
+                </div>
+                <dl className="approvals-summary" aria-label="승인과 주의 작업 요약">
+                  <div>
+                    <dt>주의 작업</dt>
+                    <dd>{openAttentionCount}</dd>
+                  </div>
+                  <div>
+                    <dt>승인 대기</dt>
+                    <dd>{dashboard?.pendingApprovalCount ?? 0}</dd>
+                  </div>
+                </dl>
+              </header>
+              <div id="attention-inbox" tabIndex={-1}>
+                <AttentionPanel
+                  items={dashboard?.attentionItems ?? []}
+                  busyId={attentionBusyId}
+                  onSelectSchedule={(id) => void selectAutomation(id)}
+                  onAction={handleAttentionAction}
+                />
+              </div>
+              <ApprovalInbox
+                refreshToken={dashboard?.generatedAt}
+                onChanged={async (automationId) => { await loadDashboard(automationId, { quiet: true }); }}
+                onMessage={showMessage}
               />
-            </div>
-            <ApprovalInbox
-              refreshToken={dashboard?.generatedAt}
-              onChanged={async (automationId) => { await loadDashboard(automationId, { quiet: true }); }}
-              onMessage={showMessage}
-            />
             </section>
           </>
         )}

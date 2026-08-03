@@ -224,6 +224,8 @@ test("action sheet and approval components expose the required modal and request
     'data-testid="approval-empty"',
     'data-testid="approval-populated"',
     'testId="approval-diff-sheet"',
+    'className="approval-inbox-header"',
+    'className="approval-request-state approval-request-empty"',
   ]) assert.ok(approvals.includes(token), `missing approval state: ${token}`);
   for (const token of [
     "artifactDiscoverySessionRef.current.observe",
@@ -239,6 +241,7 @@ test("action sheet and approval components expose the required modal and request
     'data-testid="adapter-observability-loading"',
     'data-testid="adapter-observability-error"',
     'data-testid="adapter-observability-empty"',
+    'className="panel approvals-heading"',
     'data-testid="adapter-observability-populated"',
     'type DashboardLoadResult =',
     'return { outcome: "superseded" }',
@@ -462,4 +465,14 @@ test("seven-tab detail navigation and schedule preview controls remain discovera
   const mobileTouchStyles = styles.slice(styles.lastIndexOf("@media (max-width: 760px)"));
   assert.ok(mobileTouchStyles.includes(".detail-tabs button"));
   assert.ok(mobileTouchStyles.includes("min-height: 44px"));
+});
+
+test("today occurrence empty-state icons stay centered above their copy", () => {
+  const styles = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const emptyStateStyles = styles.slice(
+    styles.indexOf(".occurrence-empty-state {"),
+    styles.indexOf(".occurrence-empty-state p"),
+  );
+
+  assert.ok(emptyStateStyles.includes("justify-items: center"));
 });

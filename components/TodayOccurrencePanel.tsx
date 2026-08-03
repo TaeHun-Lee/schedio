@@ -1,10 +1,14 @@
 import {
   AlertTriangle,
+  ArrowRight,
+  CalendarDays,
   CalendarClock,
   CheckCircle2,
   Clock3,
+  FileCheck2,
   FileText,
   LoaderCircle,
+  ShieldCheck,
   ShieldAlert,
 } from "lucide-react";
 import type {
@@ -298,11 +302,20 @@ export function ReportHistoryPanel({
   const { fromDay, toDay } = dashboardRangeToLocalCalendarDays(range, viewerTimeZone);
   return (
     <section className="report-history-shell" aria-labelledby="report-history-title">
-      <header className="today-occurrence-heading">
-        <div>
-          <span>Reports</span>
+      <header className="today-occurrence-heading report-history-heading">
+        <div className="report-heading-copy">
+          <span className="report-heading-kicker"><FileCheck2 size={15} aria-hidden="true" />Reports</span>
           <h1 id="report-history-title">완료된 리포트</h1>
-          <p>선택한 기간의 성공 occurrence가 가진 exact immutable ResultArtifact를 엽니다.</p>
+          <p>완료된 실행의 원본 결과를 날짜별로 확인하세요. 생성 당시의 내용과 근거를 그대로 보존합니다.</p>
+          <div className="report-heading-meta" aria-label="리포트 보존 방식">
+            <span><ShieldCheck size={14} aria-hidden="true" />원본 결과 보존</span>
+            <span><CalendarDays size={14} aria-hidden="true" />선택 기간 기준</span>
+          </div>
+        </div>
+        <div className="report-heading-stat" aria-label={`조회된 리포트 ${reports.length}건`}>
+          <small>조회된 리포트</small>
+          <strong>{reports.length}</strong>
+          <span>완료 결과</span>
         </div>
       </header>
       <form
@@ -318,23 +331,34 @@ export function ReportHistoryPanel({
           }));
         }}
       >
+        <div className="report-range-copy">
+          <span className="report-range-icon" aria-hidden="true"><CalendarDays size={19} /></span>
+          <span><strong>조회 기간</strong><small>완료 날짜를 기준으로 검색합니다.</small></span>
+        </div>
         <label><span>시작일</span><input key={fromDay} type="date" name="from" defaultValue={fromDay} required /></label>
+        <ArrowRight className="report-range-arrow" size={17} aria-hidden="true" />
         <label><span>종료일</span><input key={toDay} type="date" name="to" defaultValue={toDay} required /></label>
-        <button className="secondary-button" type="submit">기간 적용</button>
+        <button className="secondary-button report-range-submit" type="submit">리포트 조회</button>
       </form>
-      <section className="panel occurrence-group" aria-labelledby="report-list-title">
-        <header>
-          <FileText size={18} aria-hidden="true" />
-          <div><h2 id="report-list-title">리포트 이력</h2><p>현재 자동화 포인터로 대체하지 않습니다.</p></div>
-          <strong>{reports.length}</strong>
+      <section className="panel occurrence-group report-list-panel" aria-labelledby="report-list-title">
+        <header className="report-list-header">
+          <span className="occurrence-group-icon" aria-hidden="true"><FileText size={18} /></span>
+          <div><h2 id="report-list-title">리포트 이력</h2><p>생성 당시의 결과와 실행 맥락을 그대로 엽니다.</p></div>
+          <strong className="occurrence-count" aria-label={`${reports.length}건`}>{reports.length}</strong>
         </header>
         {reports.length ? (
-          <ul>
+          <ul className="report-history-list">
             {reports.map((occurrence) => (
               <OccurrenceCard key={occurrence.id} occurrence={occurrence} onSelect={onSelect} />
             ))}
           </ul>
-        ) : <p className="empty-state compact-empty-state">선택한 기간에 완료된 리포트가 없습니다.</p>}
+        ) : (
+          <div className="empty-state report-empty-state">
+            <span className="report-empty-icon" aria-hidden="true"><FileCheck2 size={24} /></span>
+            <p>이 기간에 완료된 리포트가 없습니다</p>
+            <span>다른 날짜를 선택하거나 새 자동화의 실행이 완료된 후 다시 확인해 주세요.</span>
+          </div>
+        )}
       </section>
     </section>
   );

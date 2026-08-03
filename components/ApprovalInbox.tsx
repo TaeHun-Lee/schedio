@@ -1,6 +1,16 @@
 "use client";
 
-import { ArchiveX, Check, GitCompareArrows, LoaderCircle, RefreshCcw, X } from "lucide-react";
+import {
+  ArchiveX,
+  Check,
+  CheckCircle2,
+  CircleAlert,
+  GitCompareArrows,
+  Inbox,
+  LoaderCircle,
+  RefreshCcw,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { schedioApi } from "@/lib/client/schedioApi";
 import type { ApprovalInboxItem } from "@/types/platform";
@@ -91,22 +101,45 @@ export function ApprovalInbox({
       aria-labelledby="approval-inbox-title"
       aria-busy={requestState.status === "loading"}
     >
-      <header>
-        <div>
-          <span>Approval Inbox</span>
-          <h2 id="approval-inbox-title">메모리 변경 승인함</h2>
+      <header className="approval-inbox-header">
+        <div className="approval-inbox-title">
+          <span className="approval-inbox-icon" aria-hidden="true">
+            <Inbox size={20} />
+          </span>
+          <div className="approval-inbox-heading-copy">
+            <span>승인 대기</span>
+            <h2 id="approval-inbox-title">메모리 변경 승인함</h2>
+            <p>변경 전후와 다음 실행 영향을 확인한 뒤 메모리에 적용합니다.</p>
+          </div>
         </div>
-        <strong>{requestState.status === "ready" ? `${items.length}건` : "—"}</strong>
+        <strong
+          className="approval-inbox-count"
+          aria-label={requestState.status === "ready" ? `승인 대기 ${items.length}건` : "승인 대기 건수 불러오는 중"}
+        >
+          <span>{requestState.status === "ready" ? items.length : "—"}</span>
+          {requestState.status === "ready" ? "건" : null}
+        </strong>
       </header>
 
       {requestState.status === "loading" ? (
         <div className="approval-request-state" role="status" data-testid="approval-loading">
-          <LoaderCircle className="spin" size={18} aria-hidden="true" />
-          <p>승인할 변경 제안을 불러오는 중입니다.</p>
+          <span className="approval-state-icon approval-state-loading" aria-hidden="true">
+            <LoaderCircle className="spin" size={20} />
+          </span>
+          <div>
+            <h3>변경 제안을 불러오는 중입니다</h3>
+            <p>승인 대기 중인 메모리 변경을 안전하게 확인하고 있습니다.</p>
+          </div>
         </div>
       ) : requestState.status === "error" ? (
         <div className="approval-request-state approval-request-error" role="alert" data-testid="approval-error">
-          <p>승인함을 불러오지 못했습니다. 저장된 제안이 없다고 간주하지 않습니다.</p>
+          <span className="approval-state-icon" aria-hidden="true">
+            <CircleAlert size={20} />
+          </span>
+          <div>
+            <h3>승인함을 불러오지 못했습니다</h3>
+            <p>저장된 제안이 없다고 간주하지 않습니다.</p>
+          </div>
           <small>{requestState.message}</small>
           <button className="secondary-button" type="button" onClick={() => void load()}>
             <RefreshCcw size={15} aria-hidden="true" /> 다시 시도
@@ -116,15 +149,19 @@ export function ApprovalInbox({
         <div className="approval-inbox-list" data-testid="approval-populated">
           {items.map((item) => (
             <article key={item.proposal.id} className="approval-inbox-item">
-              <div>
-                <small>{item.automationName} · {item.proposal.proposalType} · {item.proposal.status}</small>
+              <div className="approval-inbox-item-copy">
+                <div className="approval-inbox-item-meta">
+                  <span>{item.automationName}</span>
+                  <span>{item.proposal.proposalType}</span>
+                  <span>{item.proposal.status}</span>
+                </div>
                 <h3>{item.proposal.preview.summary}</h3>
-                <p>
+                <p className="approval-inbox-lineage">
                   source {item.proposal.source}
                   {item.proposal.runId ? ` · run ${item.proposal.runId}` : ""}
                   {item.proposal.resultItemId ? ` · item ${item.proposal.resultItemId}` : ""}
                 </p>
-                <p>만료 {new Date(item.proposal.expiresAt).toLocaleString("ko-KR")}</p>
+                <p className="approval-inbox-expiry">만료 {new Date(item.proposal.expiresAt).toLocaleString("ko-KR")}</p>
                 {item.proposal.conflictReason ? <p role="alert">충돌: {item.proposal.conflictReason}</p> : null}
               </div>
               <button
@@ -139,7 +176,19 @@ export function ApprovalInbox({
           ))}
         </div>
       ) : (
-        <p className="empty-state" data-testid="approval-empty">검토할 메모리 변경 제안이 없습니다.</p>
+        <div
+          className="approval-request-state approval-request-empty"
+          role="status"
+          data-testid="approval-empty"
+        >
+          <span className="approval-state-icon" aria-hidden="true">
+            <CheckCircle2 size={22} />
+          </span>
+          <div>
+            <h3>검토할 변경 제안이 없습니다</h3>
+            <p>모든 변경이 정리되어 있습니다. 새 제안이 생기면 변경 전후와 다음 실행 영향을 여기에서 확인할 수 있습니다.</p>
+          </div>
+        </div>
       )}
 
       {selectedItem ? (

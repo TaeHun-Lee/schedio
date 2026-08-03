@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, LoaderCircle } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, LoaderCircle } from "lucide-react";
 import type { AttentionItem } from "@/types/automation";
 
 interface AttentionPanelProps {
@@ -86,8 +86,11 @@ export function AttentionPanel({
         </div>
       ) : (
         <div className="empty-state attention-empty-state">
+          <span className="attention-clear-icon" aria-hidden="true">
+            <CheckCircle2 size={21} />
+          </span>
           <p>확인이 필요한 작업이 없습니다.</p>
-          <span>실패 또는 검토 요청이 발생하면 여기에 표시합니다.</span>
+          <span>현재 처리할 실패나 검토 요청이 없습니다. 새 주의 항목이 생기면 여기에 표시합니다.</span>
         </div>
       )}
     </section>

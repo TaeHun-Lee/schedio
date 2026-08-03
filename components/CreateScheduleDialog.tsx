@@ -106,6 +106,15 @@ const weekdays = [
   { value: 0, label: "일" },
 ];
 
+const creationSections = [
+  { id: "automation-step-1", label: "목적·도메인" },
+  { id: "automation-step-2", label: "프롬프트·리포트" },
+  { id: "automation-step-3", label: "복수 일정" },
+  { id: "automation-step-4", label: "초기 메모리" },
+  { id: "automation-step-5", label: "데이터·근거" },
+  { id: "automation-step-6", label: "최종 미리보기" },
+] as const;
+
 function weekdaysForKind(kind: ScheduleKind, current: number[]) {
   if (kind === "weekdays") return [1, 2, 3, 4, 5];
   if (kind === "weekly") return current.length === 1 ? current : [1];
@@ -195,6 +204,11 @@ export function CreateScheduleDialog({
     && Boolean(draft.initialPromptInstruction.trim())
     && Boolean(draft.initialOutputInstruction.trim())
   ), [draft]);
+  const requiredFieldCount = useMemo(() => [
+    draft.name,
+    draft.initialPromptInstruction,
+    draft.initialOutputInstruction,
+  ].filter((value) => value.trim()).length, [draft]);
   const selectedPackContract = useMemo(() => {
     const pack = domainPacks.find((item) => item.id === packId);
     if (!pack) return undefined;
@@ -495,6 +509,14 @@ export function CreateScheduleDialog({
           <button className="secondary-button creation-cancel-button" type="button" onClick={onClose} disabled={Boolean(busy)}>
             취소
           </button>
+          <div className={`creation-footer-status${preview ? " is-ready" : ""}`} aria-live="polite">
+            <span aria-hidden="true">{preview ? <Check size={13} /> : requiredFieldCount}</span>
+            <small>{preview
+              ? "미리보기 확인 완료 · 저장할 수 있어요"
+              : canPreview
+                ? "필수 입력 완료 · 다음 실행을 미리 보세요"
+                : `필수 항목 ${requiredFieldCount}/3 입력`}</small>
+          </div>
           <button
             className="secondary-button creation-preview-button"
             type="button"
@@ -525,18 +547,24 @@ export function CreateScheduleDialog({
             <strong>한 번 설정하면, Schedio가 일정마다 같은 기준으로 실행합니다.</strong>
             <span>필수 정보만 입력한 뒤 미리보기에서 프롬프트와 메모리를 최종 확인하세요.</span>
           </div>
+          <div className="creation-intro-meta" aria-label={`필수 항목 ${requiredFieldCount}개 입력됨, 전체 3개`}>
+            <span><Check size={12} aria-hidden="true" /> 필수 {requiredFieldCount}/3</span>
+            <span>미리보기 후 저장</span>
+          </div>
         </div>
 
         <ol className="creation-step-rail" aria-label="자동화 생성 단계" tabIndex={0}>
-          {["목적·도메인 템플릿", "프롬프트·리포트", "복수 일정", "초기 메모리", "데이터·근거 확인", "최종 미리보기"].map((label, index) => (
-            <li key={label}>
-              <span>{index + 1}</span>
-              <strong>{label}</strong>
+          {creationSections.map((section, index) => (
+            <li key={section.id}>
+              <a href={`#${section.id}`}>
+                <span>{index + 1}</span>
+                <strong>{section.label}</strong>
+              </a>
             </li>
           ))}
         </ol>
 
-        <fieldset className="form-section form-section-identity">
+        <fieldset className="form-section form-section-wide form-section-identity" id="automation-step-1">
           <legend><span>1</span> 목적과 도메인 템플릿 선택</legend>
           <p className="form-section-description">자동화의 목적을 정하고 범용·사용자 정의·사전 정의 도메인 계약을 선택하세요.</p>
           <label>
@@ -635,7 +663,7 @@ export function CreateScheduleDialog({
           ) : null}
         </fieldset>
 
-        <fieldset className="form-section form-section-wide form-section-prompt">
+        <fieldset className="form-section form-section-wide form-section-prompt" id="automation-step-2">
           <legend><span>2</span> 사용자 프롬프트와 리포트 형식</legend>
           <p className="form-section-description">모델이 반복해서 수행할 일과 결과를 표현하는 방식을 분리해 작성합니다.</p>
           <div className="prompt-field-grid">
@@ -693,7 +721,7 @@ export function CreateScheduleDialog({
           ) : null}
         </fieldset>
 
-        <fieldset className="form-section form-section-schedule">
+        <fieldset className="form-section form-section-schedule" id="automation-step-3">
           <legend><span>3</span> 복수 일정</legend>
           <p className="form-section-description">같은 프롬프트와 승인된 메모리를 공유할 일정을 여러 개 등록할 수 있습니다.</p>
           {(draft.scheduleTriggers ?? []).map((schedule, index) => (
@@ -805,7 +833,7 @@ export function CreateScheduleDialog({
           </button>
         </fieldset>
 
-        <fieldset className="form-section form-section-memory">
+        <fieldset className="form-section form-section-memory" id="automation-step-4">
           <legend><span>4</span> 초기 메모리</legend>
           <p className="form-section-description">다음 실행에도 유지할 사실, 목표 또는 추적 대상을 등록하세요.</p>
           <div className="memory-editor-list">
@@ -881,7 +909,7 @@ export function CreateScheduleDialog({
           </details>
         </fieldset>
 
-        <fieldset className="form-section form-section-domain">
+        <fieldset className="form-section form-section-domain" id="automation-step-5">
           <legend><span>5</span> 데이터·근거 요구사항 확인</legend>
           <p className="form-section-description">실행 전에 메모리 구조, 데이터 요구사항, Evidence와 게시 품질 계약을 확인하세요.</p>
           {domainKind === "user_defined" ? (
@@ -942,7 +970,7 @@ export function CreateScheduleDialog({
           ) : null}
         </fieldset>
 
-        <fieldset className="form-section form-section-wide form-section-preview">
+        <fieldset className="form-section form-section-wide form-section-preview" id="automation-step-6">
           <legend><span>6</span> 일정별 최종 실행 미리보기</legend>
           <p className="form-section-description">서버가 계산한 next run, compiled prompt와 초기 MemorySnapshot을 확인한 뒤에만 저장할 수 있습니다.</p>
           <label className="activation-check">
