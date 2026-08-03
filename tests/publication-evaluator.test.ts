@@ -749,6 +749,24 @@ test("caller ingress cannot promote forged market input and legacy v2.3 fails cl
   );
 });
 
+test("explicit empty evidence requirements remain an exact collection opt-out", async () => {
+  const context = await collectExecutionContext({
+    automation: automationFixture,
+    trigger: "manual",
+    evidenceRequirements: [],
+  });
+
+  assert.deepEqual(context.evidenceItems, []);
+  assert.deepEqual(context.evidenceAdapterRefs, []);
+  assert.deepEqual(context.evidenceCoverage, {
+    required: 0,
+    satisfied: 0,
+    missingRequirementIds: [],
+    adapterObservationVersion: "schedio-adapter-observation-v1",
+    adapterObservations: [],
+  });
+});
+
 test("Portfolio Pack-owned action contract covers every structured action surface", () => {
   const pack = resolveDomainPack("portfolio-tracker");
   const exactMarketEvidence: EvidenceItem = {

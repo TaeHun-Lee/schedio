@@ -1,16 +1,16 @@
 # Graph Report - schedio  (2026-08-04)
 
 ## Corpus Check
-- 302 files · ~298,610 words
+- 302 files · ~298,651 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 2923 nodes · 8138 edges · 152 communities (128 shown, 24 thin omitted)
+- 2923 nodes · 8138 edges · 154 communities (130 shown, 24 thin omitted)
 - Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 173 edges (avg confidence: 0.56)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `e4dec16a`
+- Built from commit: `7cc1e28d`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -19,7 +19,7 @@
 - evidenceFabric.ts
 - domainRegistry.ts
 - schedulerHeartbeat.ts
-- DomainPackDescriptor
+- trustedEvidenceProviderRegistry.ts
 - generate-epoch-0001.mjs
 - memoryUiSchema.ts
 - routeHandler
@@ -55,7 +55,7 @@
 - migration-epoch-runner.test.mjs
 - publication-evaluator.test.ts
 - portfolioMarketProviderV25.ts
-- trustedEvidenceProviderRegistry.ts
+- auth.ts
 - evidence-provenance.test.ts
 - it-trend-pack.test.ts
 - modelPricing.ts
@@ -122,11 +122,13 @@
 - 10. 구현 우선순위
 - run-history-contract.test.mjs
 - vite.config.ts
+- deliveries/route.ts
 - JsonValue
 - 11. 테스트와 acceptance matrix
 - 14. 코어 MVP 전체 완료 기준
 - schedioRepository.ts
 - Memory Maintenance
+- runs/route.ts
 - 5. 핵심 구조적 간극
 - 6. 권장 목표 아키텍처
 - 7. 목표 UI/UX 정보 구조
@@ -151,7 +153,7 @@
 - Q: 내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?
 - Q: Today 화면의 UIUX 심미성을 개선하고 World Hello 계정 영역을 제거
 - @axe-core/playwright
-- eslint
+- @tailwindcss/postcss
 - eslint-config-next
 - backend/core.md
 - conventions.md
@@ -189,11 +191,11 @@
 ## Import Cycles
 - None detected.
 
-## Communities (152 total, 24 thin omitted)
+## Communities (154 total, 24 thin omitted)
 
 ### Community 0 - "promptCompiler.ts"
 Cohesion: 0.07
-Nodes (63): allowLegacyCompilerLineageForArtifact(), assertExactCompilerLineageIdentity(), CompilerLineageIntegrityError, ScheduledTriggerCompilerLineage, assertCreateCompilerPreviewParity(), buildCreateCompilerPreview(), COMPILER_PREVIEW_MAX_AGE_MS, COMPILER_PREVIEW_MAX_FUTURE_SKEW_MS (+55 more)
+Nodes (62): allowLegacyCompilerLineageForArtifact(), assertExactCompilerLineageIdentity(), CompilerLineageIntegrityError, ScheduledTriggerCompilerLineage, assertCreateCompilerPreviewParity(), buildCreateCompilerPreview(), COMPILER_PREVIEW_MAX_AGE_MS, COMPILER_PREVIEW_MAX_FUTURE_SKEW_MS (+54 more)
 
 ### Community 1 - "evidenceFabric.ts"
 Cohesion: 0.06
@@ -201,15 +203,15 @@ Nodes (56): serverMonotonicEvidenceClock, assertPlainDataRecord(), assertRegistr
 
 ### Community 2 - "domainRegistry.ts"
 Cohesion: 0.05
-Nodes (71): allowedPackKeys, assertEvaluatorIdentifier(), assertMemoryUiSchema(), assertPackBundleAuthority(), assertPackDeclarativeContracts(), assertPackManifest(), assertPackSampleMemory(), assertPackSchema() (+63 more)
+Nodes (73): allowedPackKeys, assertEvaluatorIdentifier(), assertMemoryUiSchema(), assertPackBundleAuthority(), assertPackDeclarativeContracts(), assertPackManifest(), assertPackSampleMemory(), assertPackSchema() (+65 more)
 
 ### Community 3 - "schedulerHeartbeat.ts"
 Cohesion: 0.07
 Nodes (48): schedulerTickObservations, assertSchedulerTickIdentity(), assertSchedulerTickObservationDraft(), assertSelfHostSchedulerTickTime(), assertTrustedCloudflareSchedulerTick(), canonicalInstant(), DEFAULT_SCHEDULER_FRESHNESS_SECONDS, EMPTY_COUNTS (+40 more)
 
-### Community 4 - "DomainPackDescriptor"
-Cohesion: 0.08
-Nodes (20): CalendarProviderBootstrapHandle, CalendarProviderMutationHandle, CalendarProviderRegistryImplementation, exactKey(), fail(), formatCalendarProviderRef(), packKey(), snapshotDescriptor() (+12 more)
+### Community 4 - "trustedEvidenceProviderRegistry.ts"
+Cohesion: 0.07
+Nodes (31): CalendarProviderBootstrapHandle, CalendarProviderMutationHandle, LocalCalendarProviderRegistry, assertProviderRegistrationShape(), assertTrustedEvidenceProviderReviewedIdentity(), cloneProviderJson(), deepFreezeProviderValue(), defaultTrustedProviderTransport() (+23 more)
 
 ### Community 5 - "generate-epoch-0001.mjs"
 Cohesion: 0.09
@@ -220,16 +222,16 @@ Cohesion: 0.09
 Nodes (50): Field(), inputValue(), MemorySchemaRenderer(), parseCompactValue(), allowedActionKeys, allowedColumnKeys, allowedControls, allowedFieldKeys (+42 more)
 
 ### Community 7 - "routeHandler"
-Cohesion: 0.07
-Nodes (50): GET(), GET(), POST(), POST(), POST(), POST(), POST(), POST() (+42 more)
+Cohesion: 0.08
+Nodes (38): GET(), GET(), POST(), POST(), POST(), POST(), POST(), POST() (+30 more)
 
 ### Community 8 - "planner.mjs"
 Cohesion: 0.09
 Nodes (48): canonicalJson(), MANIFEST_PROJECTION_TOKEN, MANIFEST_SELF_TOKEN, manifestDigest(), manifestPayload(), orderedNamesDigest(), PLANNER_CONTRACT_VERSION, PROJECTION_CONTRACT_VERSION (+40 more)
 
 ### Community 9 - "calendarProviderRegistry.ts"
-Cohesion: 0.08
-Nodes (38): assertRegistrationShape(), assertTrustedCalendarProviderReviewedIdentity(), BindInitialCalendarSourceGraph, calendarIdentity(), CalendarProviderRegistry, CalendarProviderRegistryErrorCode, calendarSourceGraphFromAuthority(), computeCalendarIdentityFromSnapshot() (+30 more)
+Cohesion: 0.07
+Nodes (43): assertRegistrationShape(), assertTrustedCalendarProviderReviewedIdentity(), BindInitialCalendarSourceGraph, calendarIdentity(), CalendarProviderRegistry, CalendarProviderRegistryErrorCode, CalendarProviderRegistryImplementation, calendarSourceGraphFromAuthority() (+35 more)
 
 ### Community 10 - "memoryKernelRepository.ts"
 Cohesion: 0.12
@@ -240,8 +242,8 @@ Cohesion: 0.11
 Nodes (17): RFC-6901, DeclarativePublicationSectionRequirement, DomainDefinitionKind, DomainPackManifest, EvidenceAdapterObservation, EvidenceQualityViolationCode, EvidenceSnapshot, ExecutionCheckpoint (+9 more)
 
 ### Community 12 - "validation.ts"
-Cohesion: 0.07
-Nodes (36): actions, AttentionAction, POST(), POST(), POST(), POST(), POST(), DELETE() (+28 more)
+Cohesion: 0.09
+Nodes (29): actions, AttentionAction, POST(), DELETE(), GET(), PATCH(), POST(), POST() (+21 more)
 
 ### Community 13 - "SchedioDashboard.tsx"
 Cohesion: 0.06
@@ -249,7 +251,7 @@ Nodes (59): Header(), HeaderProps, AdapterMetricsLoadState, addDays(), Backgroun
 
 ### Community 14 - "self-host-migrate.mjs"
 Cohesion: 0.11
-Nodes (35): activateCommand(), activeDatabasePath(), applyCommand(), args, backupCopy(), backupRecordPath, backupRoot, candidateRoot (+27 more)
+Nodes (36): isPathInside(), activateCommand(), activeDatabasePath(), applyCommand(), args, backupCopy(), backupRecordPath, backupRoot (+28 more)
 
 ### Community 15 - "publication-pipeline-lineage.test.ts"
 Cohesion: 0.13
@@ -272,8 +274,8 @@ Cohesion: 0.09
 Nodes (15): artifactPaths(), artifactRoot, bodyBuffer(), ensureParent(), env, NodeD1Database, NodeD1PreparedStatement, NodeR2Bucket (+7 more)
 
 ### Community 20 - "getDb"
-Cohesion: 0.15
-Nodes (37): getD1(), getDb(), actOnAttentionItem(), assertReadablePublicationLineage(), cancelRun(), consumeQueuedRuns(), dispatchDueAutomations(), enforceRunLimits() (+29 more)
+Cohesion: 0.16
+Nodes (35): getD1(), getDb(), actOnAttentionItem(), assertReadablePublicationLineage(), cancelRun(), consumeQueuedRuns(), dispatchDueAutomations(), enforceRunLimits() (+27 more)
 
 ### Community 21 - "ResultWorkspace.tsx"
 Cohesion: 0.08
@@ -285,11 +287,11 @@ Nodes (36): availablePort(), checkpointCloneColumns, cloneCheckpointSql(), clone
 
 ### Community 23 - "devDependencies"
 Cohesion: 0.07
-Nodes (29): @cloudflare/vite-plugin, @cloudflare/workers-types, drizzle-kit, devDependencies, @cloudflare/vite-plugin, @cloudflare/workers-types, drizzle-kit, @playwright/test (+21 more)
+Nodes (29): @cloudflare/vite-plugin, @cloudflare/workers-types, drizzle-kit, eslint, devDependencies, @cloudflare/vite-plugin, @cloudflare/workers-types, drizzle-kit (+21 more)
 
 ### Community 24 - "platformRepository.ts"
-Cohesion: 0.10
-Nodes (42): GET(), POST(), GET(), POST(), POST(), GET(), PATCH(), POST() (+34 more)
+Cohesion: 0.12
+Nodes (37): GET(), POST(), POST(), GET(), PATCH(), POST(), POST(), assertOwnedAutomationReadOnly() (+29 more)
 
 ### Community 25 - "itTrend.ts"
 Cohesion: 0.09
@@ -329,7 +331,7 @@ Nodes (16): AUTOMATION_DETAIL_SECTIONS, DASHBOARD_ATTENTION_CAP, dashboardEviden
 
 ### Community 34 - "portfolio-provider.test.ts"
 Cohesion: 0.13
-Nodes (12): portfolioMarketProviderV25, PORTFOLIO_MARKET_PROVIDER_REF_V25, portfolioMarketEvidenceAdapterV25, trustedEvidenceProviderRegistry, TrustedProviderHttpResponse, acquire(), EvaluationInputV26, evidenceFor() (+4 more)
+Nodes (12): portfolioMarketProviderV25, PORTFOLIO_MARKET_PROVIDER_REF_V25, portfolioTrackerPackV25, trustedEvidenceProviderRegistry, TrustedProviderHttpResponse, acquire(), EvaluationInputV26, evidenceFor() (+4 more)
 
 ### Community 35 - "scripts"
 Cohesion: 0.06
@@ -341,7 +343,7 @@ Nodes (23): ACTION_KEYS, ACTIONS, assertEvidenceQualityDecisionIntegrity(), cano
 
 ### Community 37 - "migration-epoch-runner.test.mjs"
 Cohesion: 0.10
-Nodes (23): D1_EXPORT_BACKUP_CONTRACT, exactKeys(), isPathInside(), resolveContainedFile(), verifyD1ExportBackupRecord(), allowedConfigs, args, availablePort() (+15 more)
+Nodes (22): D1_EXPORT_BACKUP_CONTRACT, exactKeys(), resolveContainedFile(), verifyD1ExportBackupRecord(), allowedConfigs, args, availablePort(), backupFor() (+14 more)
 
 ### Community 38 - "publication-evaluator.test.ts"
 Cohesion: 0.14
@@ -351,9 +353,9 @@ Nodes (10): PORTFOLIO_MARKET_EVIDENCE_ADAPTER_REF_V26, PublicationEvaluatorBindi
 Cohesion: 0.13
 Nodes (25): acquirePortfolioMarketProvider(), acquireQuote(), assertBoundedJson(), cancelReader(), derivePortfolioSymbols(), instantValue(), isJsonContentType(), normalizedText() (+17 more)
 
-### Community 40 - "trustedEvidenceProviderRegistry.ts"
-Cohesion: 0.14
-Nodes (24): assertProviderRegistrationShape(), assertTrustedEvidenceProviderReviewedIdentity(), canonicalJson(), cloneProviderJson(), computeReviewedProviderIdentity(), computeTrustedEvidenceProviderIdentity(), computeTrustedEvidenceProviderIdentityFromSnapshot(), createTrustedEvidenceProviderRegistryBundle() (+16 more)
+### Community 40 - "auth.ts"
+Cohesion: 0.13
+Nodes (16): POST(), POST(), POST(), POST(), POST(), POST(), POST(), GET() (+8 more)
 
 ### Community 41 - "evidence-provenance.test.ts"
 Cohesion: 0.25
@@ -408,8 +410,8 @@ Cohesion: 0.15
 Nodes (23): ReportDataRenderer(), boundedText(), decodePointerToken(), forbiddenPointerTokens, isJsonObject(), isSchemaObject(), labelFor(), projectReportData() (+15 more)
 
 ### Community 54 - "trustedPackAuthority.ts"
-Cohesion: 0.16
-Nodes (24): assertExactDataObject(), assertTrustedPublicationEvaluatorReviewedIdentity(), boundedText(), computePublicationEvaluatorIdentity(), normalizeScheduleTemplateTrigger(), publicationEvaluatorSourceGraphFromAuthority(), validateDomainPackScheduleTemplates(), assertTrustedEvidenceAdapterReviewedIdentity() (+16 more)
+Cohesion: 0.13
+Nodes (30): assertExactDataObject(), assertTrustedPublicationEvaluatorReviewedIdentity(), boundedText(), computePublicationEvaluatorIdentity(), normalizeScheduleTemplateTrigger(), publicationEvaluatorSourceGraphFromAuthority(), validateDomainPackScheduleTemplates(), assertTrustedEvidenceAdapterReviewedIdentity() (+22 more)
 
 ### Community 55 - "portfolioTrackerV25.ts"
 Cohesion: 0.16
@@ -424,8 +426,8 @@ Cohesion: 0.16
 Nodes (14): portfolioMarketEvidenceAdapter, portfolioPublicationEvaluatorV23, portfolioTrackerPackV23, collectPortfolioMarketEvidenceV24(), evaluatePortfolioPublicationV24(), marketConfigSchemaV24, PORTFOLIO_MARKET_EVIDENCE_ADAPTER_REF_V24, portfolioMarketEvidenceAdapterV24 (+6 more)
 
 ### Community 58 - "executionService.ts"
-Cohesion: 0.10
-Nodes (41): isExactPublicationPolicyRef(), assertEvidenceInputAuthorities(), evidenceAdapterFailureIdentity, isExactQualityPolicyRef(), assertPinnedPublicationPipeline(), assertStoredPublicationDecision(), configuredEvaluator(), evaluatePublication() (+33 more)
+Cohesion: 0.09
+Nodes (43): isExactPublicationPolicyRef(), assertEvidenceInputAuthorities(), evidenceAdapterFailureIdentity, isExactQualityPolicyRef(), assertPinnedPublicationPipeline(), assertStoredPublicationDecision(), configuredEvaluator(), evaluatePublication() (+35 more)
 
 ### Community 59 - "Schedio migration epoch baseline·cutover 상세 설계"
 Cohesion: 0.10
@@ -557,7 +559,7 @@ Nodes (12): assertPinnedRunEvidenceLineage(), assertPinnedRunIntentEvidenceLinea
 
 ### Community 96 - "promptSerialization.ts"
 Cohesion: 0.23
-Nodes (13): addBytes(), assertCompiledPromptBudget(), assertValidUnicode(), Budget, compareUnicodeCodePoints(), dataProperty(), encoder, fail() (+5 more)
+Nodes (14): addBytes(), assertCompiledPromptBudget(), assertValidUnicode(), Budget, compareUnicodeCodePoints(), dataProperty(), encoder, fail() (+6 more)
 
 ### Community 97 - "4. 핵심 도메인 모델"
 Cohesion: 0.25
@@ -566,6 +568,10 @@ Nodes (8): 4.1 Automation과 scheduler trigger 권위, 4.2 PromptVersion, 4.3 Me
 ### Community 106 - "10. 구현 우선순위"
 Cohesion: 0.25
 Nodes (8): 10. 구현 우선순위, P0-1. 복수 schedule trigger를 기준 모델로 승격, P0-2. Evidence fail-closed와 source 무결성, P0-3. 포트폴리오 5→7 세로 흐름, P0-4. 도메인 리포트 표시, P1. occurrence 중심 UI, P1. 금융·IT Predefined Pack 완성, P2. 출시·운영 고도화
+
+### Community 113 - "deliveries/route.ts"
+Cohesion: 0.43
+Nodes (6): GET(), POST(), createDeliveryTarget(), listDeliveries(), mapDeliveryAttempt(), mapDeliveryTarget()
 
 ### Community 114 - "JsonValue"
 Cohesion: 0.22
@@ -580,12 +586,16 @@ Cohesion: 0.29
 Nodes (7): 14.1 사용자 기능, 14.2 버전·재현성, 14.3 예약 실행·안정성, 14.4 데이터·보안·운영, 14.5 품질 게이트, 14.6 Primary Feature 세로 흐름, 14. 코어 MVP 전체 완료 기준
 
 ### Community 117 - "schedioRepository.ts"
-Cohesion: 0.08
-Nodes (38): GET(), statuses, GET(), GET(), POST(), POST(), GET(), allowedStatuses (+30 more)
+Cohesion: 0.09
+Nodes (36): GET(), statuses, GET(), POST(), POST(), allowedStatuses, GET(), projectBoundedDashboardItems() (+28 more)
 
 ### Community 118 - "Memory Maintenance"
 Cohesion: 0.33
 Nodes (5): Add/update threshold, Discovery Model, Maintenance Actions, Memory Maintenance, Style
+
+### Community 119 - "runs/route.ts"
+Cohesion: 0.50
+Nodes (4): GET(), POST(), listRuns(), mapRun()
 
 ### Community 120 - "5. 핵심 구조적 간극"
 Cohesion: 0.29
@@ -687,24 +697,24 @@ Nodes (15): EvidenceObservationClock, measuredEvidenceDurationMs(), normalizeEvi
 ## Work-memory lessons
 
 **Preferred sources** — corroborated by past sessions; start here.
-- `promptCompiler.ts` (2× useful, score=1.997836642)
-- `executionService.ts` (2× useful, score=1.997836642)
-- `memoryKernelRepository.ts` (2× useful, score=1.997836642)
+- `promptCompiler.ts` (2× useful, score=1.996181725)
+- `executionService.ts` (2× useful, score=1.996181725)
+- `memoryKernelRepository.ts` (2× useful, score=1.996181725)
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `sha256` connect `generate-epoch-0001.mjs` to `DomainPackDescriptor`, `planner.mjs`, `calendarProviderRegistry.ts`, `inspectors.mjs`, `migration-epoch-baseline.test.mjs`, `generate-epoch-0002.mjs`?**
+- **Why does `sha256` connect `generate-epoch-0001.mjs` to `planner.mjs`, `calendarProviderRegistry.ts`, `inspectors.mjs`, `migration-epoch-baseline.test.mjs`, `generate-epoch-0002.mjs`?**
   _High betweenness centrality (0.130) - this node is a cross-community bridge._
-- **Why does `formatCalendarProviderRef()` connect `DomainPackDescriptor` to `schedule.test.ts`, `calendarProviderRegistry.ts`, `generate-epoch-0001.mjs`?**
+- **Why does `formatCalendarProviderRef()` connect `calendarProviderRegistry.ts` to `schedule.test.ts`, `generate-epoch-0001.mjs`?**
   _High betweenness centrality (0.068) - this node is a cross-community bridge._
-- **Why does `assertRegistrationShape()` connect `calendarProviderRegistry.ts` to `DomainPackDescriptor`, `generate-epoch-0001.mjs`?**
+- **Why does `assertRegistrationShape()` connect `calendarProviderRegistry.ts` to `generate-epoch-0001.mjs`?**
   _High betweenness centrality (0.061) - this node is a cross-community bridge._
 - **What connects `actions`, `AttentionAction`, `statuses` to the rest of the system?**
   _731 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `promptCompiler.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.07003129890453834 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.06881287726358148 - nodes in this community are weakly interconnected._
 - **Should `evidenceFabric.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.05669199298655757 - nodes in this community are weakly interconnected._
 - **Should `domainRegistry.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.05368382080710848 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.051929824561403506 - nodes in this community are weakly interconnected._

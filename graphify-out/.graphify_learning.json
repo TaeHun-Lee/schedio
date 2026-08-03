@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-08-03T14:40:38.322681+00:00",
+  "generated_at": "2026-08-03T15:32:17.210147+00:00",
   "nodes": {
     "components_approvalinbox": {
       "code_fingerprint": "402d75fc86a5157fa2e4acbd5525cd75b174ffeb8abd29a071d06a97270a5463",
@@ -12,7 +12,7 @@
           "q": "이 프로젝트의 주요 기능을 설명해"
         }
       ],
-      "score": 0.998699544,
+      "score": 0.997872267,
       "source_file": "components/ApprovalInbox.tsx",
       "status": "tentative",
       "uses": 1
@@ -28,7 +28,7 @@
           "q": "이 프로젝트의 주요 기능을 설명해"
         }
       ],
-      "score": 0.998699544,
+      "score": 0.997872267,
       "source_file": "components/ResultWorkspace.tsx",
       "status": "tentative",
       "uses": 1
@@ -44,7 +44,7 @@
           "q": "이 프로젝트의 주요 기능을 설명해"
         }
       ],
-      "score": 0.998699544,
+      "score": 0.997872267,
       "source_file": "components/SchedioDashboard.tsx",
       "status": "tentative",
       "uses": 1
@@ -60,7 +60,7 @@
           "q": "내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?"
         }
       ],
-      "score": 0.999137098,
+      "score": 0.998309458,
       "source_file": "lib/domainPacks/portfolioTracker.ts",
       "status": "tentative",
       "uses": 1
@@ -76,7 +76,7 @@
           "q": "이 프로젝트의 주요 기능을 설명해"
         }
       ],
-      "score": 0.998699544,
+      "score": 0.997872267,
       "source_file": "lib/domainRegistry.ts",
       "status": "tentative",
       "uses": 1
@@ -92,7 +92,7 @@
           "q": "이 프로젝트의 주요 기능을 설명해"
         }
       ],
-      "score": 0.998699544,
+      "score": 0.997872267,
       "source_file": "lib/evidenceFabric.ts",
       "status": "tentative",
       "uses": 1
@@ -113,7 +113,7 @@
           "q": "이 프로젝트의 주요 기능을 설명해"
         }
       ],
-      "score": 1.997836642,
+      "score": 1.996181725,
       "source_file": "lib/promptCompiler.ts",
       "status": "preferred",
       "uses": 2
@@ -129,7 +129,7 @@
           "q": "내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?"
         }
       ],
-      "score": 0.999137098,
+      "score": 0.998309458,
       "source_file": "lib/reportProjection.ts",
       "status": "tentative",
       "uses": 1
@@ -150,7 +150,7 @@
           "q": "이 프로젝트의 주요 기능을 설명해"
         }
       ],
-      "score": 1.997836642,
+      "score": 1.996181725,
       "source_file": "lib/server/executionService.ts",
       "status": "preferred",
       "uses": 2
@@ -166,7 +166,7 @@
           "q": "내가 주식 포트폴리오 현재 상태를 Schedio에게 알려주고 정해진 시간마다 투자 전략 분석 리포트를 제공 받다가 어떤 주식을 사고 팔면 새로 업데이트 된 포트폴리오를 정해진 시간마다 실행되는 투자 전략 분석 리포트에 반영할 수가 있는 건가?"
         }
       ],
-      "score": 0.999137098,
+      "score": 0.998309458,
       "source_file": "lib/server/executionService.ts",
       "status": "tentative",
       "uses": 1
@@ -187,10 +187,58 @@
           "q": "이 프로젝트의 주요 기능을 설명해"
         }
       ],
-      "score": 1.997836642,
+      "score": 1.996181725,
       "source_file": "lib/server/memoryKernelRepository.ts",
       "status": "preferred",
       "uses": 2
+    },
+    "package": {
+      "code_fingerprint": "6ce441377332278400cddbb954ccf53ab031b261a3da45f4a30fe71f5a692e2c",
+      "label": "package.json",
+      "last": "2026-08-03T14:42:47.813175+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T14:42:47.813175+00:00",
+          "outcome": "useful",
+          "q": "commit 하고 배포해줘"
+        }
+      ],
+      "score": 0.999206245,
+      "source_file": "package.json",
+      "status": "tentative",
+      "uses": 1
+    },
+    "package_scripts_build": {
+      "code_fingerprint": "6ce441377332278400cddbb954ccf53ab031b261a3da45f4a30fe71f5a692e2c",
+      "label": "build",
+      "last": "2026-08-03T14:42:47.813175+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T14:42:47.813175+00:00",
+          "outcome": "useful",
+          "q": "commit 하고 배포해줘"
+        }
+      ],
+      "score": 0.999206245,
+      "source_file": "package.json",
+      "status": "tentative",
+      "uses": 1
+    },
+    "wrangler": {
+      "code_fingerprint": "6ce441377332278400cddbb954ccf53ab031b261a3da45f4a30fe71f5a692e2c",
+      "label": "wrangler",
+      "last": "2026-08-03T14:42:47.813175+00:00",
+      "provenance": [
+        {
+          "date": "2026-08-03T14:42:47.813175+00:00",
+          "outcome": "useful",
+          "q": "commit 하고 배포해줘"
+        }
+      ],
+      "score": 0.999206245,
+      "source_file": "package.json",
+      "status": "tentative",
+      "uses": 1
     }
   },
   "version": 1

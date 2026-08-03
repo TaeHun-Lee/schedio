@@ -111,9 +111,7 @@ export async function collectExecutionContext(input: {
 }) {
   const executionInput = await collectExecutionInput(input);
   const pack = resolveDomainPack(input.packRef ?? input.automation.domainPackId);
-  const requirements = input.evidenceRequirements?.length
-    ? input.evidenceRequirements
-    : pack.evidenceRequirements;
+  const requirements = input.evidenceRequirements ?? pack.evidenceRequirements;
   const serverInputs = pack.evidenceProviderRefs?.length
     ? await acquirePackProviderInputs({
         pack,
