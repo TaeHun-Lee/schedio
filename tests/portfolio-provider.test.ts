@@ -40,6 +40,10 @@ import {
   portfolioPublicationEvaluatorV26,
   portfolioTrackerPackV26,
 } from "../lib/domainPacks/portfolioTrackerV26.ts";
+import {
+  PORTFOLIO_MARKET_PROVIDER_REF_V27,
+  portfolioPublicationEvaluatorV27,
+} from "../lib/domainPacks/portfolioTrackerV27.ts";
 import { portableSha256 } from "../lib/portableSourceIdentity.ts";
 import { defineImmutableBuiltIn } from "../lib/immutableBuiltInDefinition.ts";
 import { portfolioTrackerV25Authority } from "../lib/domainPacks/portfolioTrackerV25Authority.ts";
@@ -493,10 +497,12 @@ async function acquire(
   return portfolioMarketProviderV25.acquire({ capturedAt, memoryRecords: records, credential, transport }, PORTFOLIO_MARKET_PROVIDER_REF_V25);
 }
 
-test("Portfolio 2.6 is latest while exact 2.5/2.4 bytes and provider identities remain resolvable", () => {
+test("Portfolio 2.7 is latest while exact 2.6/2.5/2.4 bytes and provider identities remain resolvable", () => {
   const latest = resolveDomainPack("portfolio-tracker");
-  assert.equal(latest.manifest.version, "2.6.0");
-  assert.deepEqual(latest.evidenceProviderRefs, [PORTFOLIO_MARKET_PROVIDER_REF_V26]);
+  assert.equal(latest.manifest.version, "2.7.0");
+  assert.deepEqual(latest.evidenceProviderRefs, [PORTFOLIO_MARKET_PROVIDER_REF_V27]);
+  const historicalV26 = resolveDomainPack(portfolioTrackerPackV26.manifest);
+  assert.deepEqual(historicalV26.evidenceProviderRefs, [PORTFOLIO_MARKET_PROVIDER_REF_V26]);
   const historicalV25 = resolveDomainPack(portfolioTrackerPackV25.manifest);
   assert.deepEqual(historicalV25.evidenceProviderRefs, [PORTFOLIO_MARKET_PROVIDER_REF_V25]);
   assert.equal(
@@ -510,11 +516,11 @@ test("Portfolio 2.6 is latest while exact 2.5/2.4 bytes and provider identities 
     implementationDigest: "sha256:85950e6eccb4d1fe8981e632b0c48b7f5fc490aafd212e882cd635765f92f56e",
   }).manifest.version, "2.4.0");
   assert.equal(
-    trustedEvidenceProviderRegistry.resolve(latest, PORTFOLIO_MARKET_PROVIDER_REF_V26).ref.configDigest,
-    PORTFOLIO_MARKET_PROVIDER_REF_V26.configDigest,
+    trustedEvidenceProviderRegistry.resolve(latest, PORTFOLIO_MARKET_PROVIDER_REF_V27).ref.configDigest,
+    PORTFOLIO_MARKET_PROVIDER_REF_V27.configDigest,
   );
   assert.throws(() => trustedEvidenceProviderRegistry.resolve(latest, {
-    ...PORTFOLIO_MARKET_PROVIDER_REF_V26,
+    ...PORTFOLIO_MARKET_PROVIDER_REF_V27,
     configDigest: `sha256:${"0".repeat(64)}`,
   }), /exact Pack-bound evidence provider is unavailable/i);
 });
@@ -526,7 +532,7 @@ test("provider implementation and policy digests are exact and acquisition resol
   );
   assert.equal(identity.implementationDigest, PORTFOLIO_MARKET_PROVIDER_REF_V25.implementationDigest);
   assert.equal(identity.configDigest, PORTFOLIO_MARKET_PROVIDER_REF_V25.configDigest);
-  const pack = resolveDomainPack("portfolio-tracker");
+  const pack = resolveDomainPack(portfolioTrackerPackV26.manifest);
   const inputs = await acquirePackProviderInputs({
     pack,
     expectedRefs: pack.evidenceProviderRefs!,
@@ -540,7 +546,7 @@ test("provider implementation and policy digests are exact and acquisition resol
 });
 
 test("provider identity is source-body bound and forged registration is atomic", async () => {
-  const pack = resolveDomainPack("portfolio-tracker");
+  const pack = resolveDomainPack(portfolioTrackerPackV26.manifest);
   const authority = verifyTrustedPackAuthority(portfolioTrackerV25Authority);
   const reviewedSources = portfolioTrackerV25Authority.providers[0].sources;
   const originalIdentity = computeTrustedEvidenceProviderIdentity(portfolioMarketProviderV25, reviewedSources);
@@ -726,10 +732,10 @@ test("provider identity is source-body bound and forged registration is atomic",
     implementationDigest: rejectedPack.manifest.implementationDigest,
   }), /찾을 수 없습니다/);
   const unchanged = resolveDomainPack("portfolio-tracker");
-  assert.equal(unchanged.manifest.version, "2.6.0");
+  assert.equal(unchanged.manifest.version, "2.7.0");
   assert.equal(
     resolveDomainPackPublicationEvaluator(unchanged, unchanged.publicationEvaluatorRef!).evaluate,
-    portfolioPublicationEvaluatorV26.evaluate,
+    portfolioPublicationEvaluatorV27.evaluate,
   );
   assert.equal("bindTrustedEvidenceProviderSource" in await import("../lib/trustedEvidenceProviderRegistry.ts"), false);
 });
@@ -1052,7 +1058,7 @@ test("provider and adapter commit exceptions roll exact mutations back before or
     assert.equal(output.exactProviderResolved, false);
     assert.equal(output.exactAdapterResolved, false);
   }
-  assert.equal(resolveDomainPack("portfolio-tracker").manifest.version, "2.6.0");
+  assert.equal(resolveDomainPack("portfolio-tracker").manifest.version, "2.7.0");
   assert.equal(resolveDomainPack({
     id: "portfolio-tracker",
     version: "2.4.0",
@@ -1061,8 +1067,8 @@ test("provider and adapter commit exceptions roll exact mutations back before or
   }).manifest.version, "2.4.0");
 });
 
-test("provider, server-owned adapter and persisted provider ref compose; same-evidence validation makes zero calls and refresh uses exact ref", async () => {
-  const pack = resolveDomainPack("portfolio-tracker");
+test("v2.6 provider, server-owned adapter and persisted provider ref compose; same-evidence validation makes zero calls and refresh uses exact ref", async () => {
+  const pack = resolveDomainPack(portfolioTrackerPackV26.manifest);
   let calls = 0;
   const transport: TrustedProviderHttpTransport = async () => {
     calls += 1;
@@ -1106,7 +1112,7 @@ test("provider, server-owned adapter and persisted provider ref compose; same-ev
 });
 
 test("an actionable result publishes only with exact v2.6 provider and adapter provenance", async () => {
-  const pack = resolveDomainPack("portfolio-tracker");
+  const pack = resolveDomainPack(portfolioTrackerPackV26.manifest);
   const serverInputs = await acquirePackProviderInputs({
     pack,
     expectedRefs: pack.evidenceProviderRefs!,
@@ -1262,7 +1268,7 @@ test("an actionable result publishes only with exact v2.6 provider and adapter p
 test("credential binding and secret never leak through descriptors, provider refs, inputs or readiness", async () => {
   const descriptors = listDomainPacks();
   const readiness = evidenceProviderReadiness(descriptors, (binding) => binding === "twelve-data-portfolio-v1");
-  assert.deepEqual(readiness, [{ providerId: "twelve_data_quote", version: "1.0.0", configured: true }]);
+  assert.deepEqual(readiness, [{ providerId: "yahoo_finance_chart_context", version: "1.0.0", configured: true }]);
   assert.deepEqual(Object.keys(readiness[0]).sort(), ["configured", "providerId", "version"]);
   const descriptorJson = JSON.stringify(descriptors);
   assert.doesNotMatch(descriptorJson, /credentialBinding|secretBinding|twelve-data-portfolio-v1|test-secret/);

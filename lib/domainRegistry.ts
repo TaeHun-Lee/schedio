@@ -15,6 +15,7 @@ import { portfolioTrackerPackV23 } from "./domainPacks/portfolioTrackerV23.ts";
 import { portfolioTrackerPackV24 } from "./domainPacks/portfolioTrackerV24.ts";
 import { portfolioTrackerPackV25 } from "./domainPacks/portfolioTrackerV25.ts";
 import { portfolioTrackerPackV26 } from "./domainPacks/portfolioTrackerV26.ts";
+import { portfolioTrackerPackV27 } from "./domainPacks/portfolioTrackerV27.ts";
 import { itTrendPack } from "./domainPacks/itTrend.ts";
 import {
   assertEvidenceQualityPolicy,
@@ -44,6 +45,8 @@ import { validateScheduleDefinition } from "./schedule.ts";
 import {
   createCalendarProviderRegistryBundle,
   computeTrustedCalendarProviderIdentity,
+  formatCalendarProviderRef,
+  parseCalendarProviderRef,
   snapshotTrustedCalendarProviderRegistrations,
   type PreparedCalendarProviderBatch,
   type TrustedCalendarProviderRegistration,
@@ -219,6 +222,7 @@ const genericDomainPackDefinition: DomainPack = {
 
 const allowedPackKeys = new Set([
   "id", "name", "description", "kind", "manifest", "memorySchema", "reportSchema", "promptFragment",
+  "previousRunContextPolicy",
   "feedbackInputSchema", "memoryUiSchema", "sampleMemoryOperations", "dataRequirements",
   "scheduleTemplates",
   "evidenceRequirements", "evidenceQualityPolicy", "declarativePublicationPolicy", "validateRecord", "reduceMemory",
@@ -298,7 +302,11 @@ function boundedText(value: unknown, label: string, maximum: number, pattern?: R
   return value;
 }
 
-function normalizeScheduleTemplateTrigger(value: unknown, label: string) {
+function normalizeScheduleTemplateTrigger(
+  value: unknown,
+  label: string,
+  packCalendarRefs: ReadonlySet<string> = new Set(),
+) {
   assertExactDataObject(value, scheduleTriggerKeys, label);
   const scheduleKind = boundedText(value.scheduleKind, `${label}.scheduleKind`, 32);
   const holidayPolicy = boundedText(value.holidayPolicy, `${label}.holidayPolicy`, 8);
@@ -351,12 +359,28 @@ function normalizeScheduleTemplateTrigger(value: unknown, label: string) {
       ? {}
       : { changeReason: boundedText(value.changeReason, `${label}.changeReason`, 500) }),
   };
-  validateScheduleDefinition(trigger);
+  let exactUnregisteredCalendarRef = false;
+  if (calendarRef !== undefined && !packCalendarRefs.has(calendarRef)) {
+    try {
+      parseCalendarProviderRef(calendarRef);
+      exactUnregisteredCalendarRef = true;
+    } catch {
+      exactUnregisteredCalendarRef = false;
+    }
+  }
+  if (calendarRef !== undefined && (packCalendarRefs.has(calendarRef) || exactUnregisteredCalendarRef)) {
+    validateScheduleDefinition({ ...trigger, calendarRef: undefined });
+  } else {
+    validateScheduleDefinition(trigger);
+  }
   return trigger;
 }
 
 /** Validates and canonically identities creation-only Pack schedule suggestions. */
-export function validateDomainPackScheduleTemplates(value: unknown): DomainPackScheduleTemplate[] {
+export function validateDomainPackScheduleTemplates(
+  value: unknown,
+  packCalendarRefs: ReadonlySet<string> = new Set(),
+): DomainPackScheduleTemplate[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 12) {
     throw new Error("Domain pack scheduleTemplates must contain 1 to 12 templates.");
   }
@@ -374,7 +398,7 @@ export function validateDomainPackScheduleTemplates(value: unknown): DomainPackS
       throw new Error(`${label}.scheduleTriggers must contain 1 to 20 triggers.`);
     }
     const scheduleTriggers = candidate.scheduleTriggers.map((trigger, triggerIndex) => (
-      normalizeScheduleTemplateTrigger(trigger, `${label}.scheduleTriggers[${triggerIndex}]`)
+      normalizeScheduleTemplateTrigger(trigger, `${label}.scheduleTriggers[${triggerIndex}]`, packCalendarRefs)
     ));
     const payload = {
       id,
@@ -392,6 +416,11 @@ export function validateDomainPackScheduleTemplates(value: unknown): DomainPackS
 
 function immutableDomainPack(pack: DomainPack): DomainPack {
   const surface = assertPackSurface(pack);
+  if (surface.previousRunContextPolicy !== undefined
+    && surface.previousRunContextPolicy !== "summary"
+    && surface.previousRunContextPolicy !== "none") {
+    throw new Error("Domain pack previousRunContextPolicy must be summary or none.");
+  }
   const publicationEvaluator = surface.publicationEvaluator === undefined
     ? undefined
     : snapshotPublicationEvaluatorRegistration(surface.publicationEvaluator);
@@ -456,6 +485,9 @@ function immutableDomainPack(pack: DomainPack): DomainPack {
     supportedTimezones: [...provider.supportedTimezones],
     coverage: provider.coverage,
   }, "Domain pack calendar provider reference"));
+  const packCalendarRefs = new Set((calendarProviderRefs ?? []).map((provider) => (
+    formatCalendarProviderRef(provider)
+  )));
   const snapshot: DomainPack = {
     id: pack.id,
     name: pack.name,
@@ -465,12 +497,16 @@ function immutableDomainPack(pack: DomainPack): DomainPack {
     memorySchema: pack.memorySchema === undefined ? undefined : frozenJson(pack.memorySchema, "Domain pack memory schema"),
     reportSchema: pack.reportSchema === undefined ? undefined : frozenJson(pack.reportSchema, "Domain pack report schema"),
     promptFragment: pack.promptFragment,
+    previousRunContextPolicy: pack.previousRunContextPolicy,
     feedbackInputSchema: pack.feedbackInputSchema === undefined ? undefined : frozenJson(pack.feedbackInputSchema, "Domain pack feedback input schema"),
     memoryUiSchema: pack.memoryUiSchema === undefined ? undefined : frozenJson(pack.memoryUiSchema, "Domain pack memory UI schema"),
     sampleMemoryOperations: pack.sampleMemoryOperations === undefined ? undefined : frozenJson(pack.sampleMemoryOperations, "Domain pack sample operations"),
     scheduleTemplates: pack.scheduleTemplates === undefined
       ? undefined
-      : frozenJson(validateDomainPackScheduleTemplates(pack.scheduleTemplates), "Domain pack schedule templates"),
+      : frozenJson(
+          validateDomainPackScheduleTemplates(pack.scheduleTemplates, packCalendarRefs),
+          "Domain pack schedule templates",
+        ),
     dataRequirements: frozenJson(pack.dataRequirements, "Domain pack data requirements"),
     evidenceRequirements: frozenJson(pack.evidenceRequirements, "Domain pack evidence requirements"),
     evidenceQualityPolicy: frozenJson(pack.evidenceQualityPolicy, "Domain pack evidence quality policy"),
@@ -1170,6 +1206,9 @@ function packContractValue(pack: DomainPack): JsonValue {
     memorySchema: pack.memorySchema ?? null,
     reportSchema: pack.reportSchema ?? null,
     promptFragment: pack.promptFragment ?? null,
+    ...(pack.previousRunContextPolicy === undefined ? {} : {
+      previousRunContextPolicy: pack.previousRunContextPolicy,
+    }),
     feedbackInputSchema: pack.feedbackInputSchema ?? null,
     memoryUiSchema: pack.memoryUiSchema ?? null,
     sampleMemoryOperations: pack.sampleMemoryOperations ?? null,
@@ -1497,6 +1536,7 @@ export function ensureDomainRegistryInitialized() {
       portfolioTrackerPackV24,
       portfolioTrackerPackV25,
       portfolioTrackerPackV26,
+      portfolioTrackerPackV27,
       itTrendPack,
     ]);
     const initialDomainPacks = builtInDomainPackDefinitions.map((definition) => (
@@ -1575,6 +1615,9 @@ export function listDomainPacks(): DomainPackDescriptor[] {
     ...(pack.memorySchema === undefined ? {} : { memorySchema: pack.memorySchema }),
     ...(pack.reportSchema === undefined ? {} : { reportSchema: pack.reportSchema }),
     ...(pack.promptFragment === undefined ? {} : { promptFragment: pack.promptFragment }),
+    ...(pack.previousRunContextPolicy === undefined
+      ? {}
+      : { previousRunContextPolicy: pack.previousRunContextPolicy }),
     ...(pack.feedbackInputSchema === undefined ? {} : { feedbackInputSchema: pack.feedbackInputSchema }),
     ...(pack.memoryUiSchema === undefined ? {} : { memoryUiSchema: pack.memoryUiSchema }),
     ...(pack.sampleMemoryOperations === undefined ? {} : { sampleMemoryOperations: pack.sampleMemoryOperations }),

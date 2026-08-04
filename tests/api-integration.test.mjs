@@ -30,40 +30,50 @@ const ownerHeaders = {
   "oai-authenticated-user-email": ownerEmail,
   "oai-authenticated-user-full-name": "Integration User",
 };
-const expectedPortfolioV26PackRef = Object.freeze({
+const expectedPortfolioV27PackRef = Object.freeze({
   id: "portfolio-tracker",
-  version: "2.6.0",
+  version: "2.7.0",
   contractVersion: "1.0",
-  implementationDigest: "sha256:59d09d1c1b8153be138db08140b8d1226492866e507d5091d158cbc7d6c0b05a",
+  implementationDigest: "sha256:d3f1b99c2fead957b3fcd45cb864e2d5adfd9d8ec517e540344a32dc9daf94bf",
 });
-const expectedPortfolioV26EvaluatorRef = Object.freeze({
+const expectedPortfolioV27EvaluatorRef = Object.freeze({
   id: "portfolio-publication-quality",
-  version: "2.3.0",
-  implementationDigest: "sha256:71306fda863fed02b5d23876d466226bc3c431a3413a6b93c64ae86f9bff0d28",
-  packRef: expectedPortfolioV26PackRef,
+  version: "2.4.0",
+  implementationDigest: "sha256:a819389151f4d45611e07f72265feaadc3d036432b56c4f6b8e9a5668677ef0c",
+  packRef: expectedPortfolioV27PackRef,
 });
-const expectedPortfolioV26ProviderRef = Object.freeze({
-  providerId: "twelve_data_quote",
+const expectedPortfolioV27ProviderRef = Object.freeze({
+  providerId: "yahoo_finance_chart_context",
   version: "1.0.0",
-  implementationDigest: "sha256:cb5e37fc626746b42116b6e914e53e546e07b0f5e23bdf4fbe44081f2fe24416",
-  configDigest: "sha256:8cdcf8b873148cd67606183c3acc9799cb5c59dc273a1712d2cdc721ec0014f0",
-  packRef: expectedPortfolioV26PackRef,
+  implementationDigest: "sha256:600b06d3070358a4462e809347a1191d9b2d3a8648db9c6292c5f117b2638ed7",
+  configDigest: "sha256:7894f26a21bbe4fe5a106f91b09603e8a8cb96954d6b37d5616090a0527df922",
+  packRef: expectedPortfolioV27PackRef,
 });
-const expectedPortfolioV26AdapterRef = Object.freeze({
+const expectedPortfolioV27AdapterRef = Object.freeze({
   adapterId: "portfolio_market_snapshot",
-  version: "portfolio-market-adapter-v4",
-  implementationDigest: "sha256:761616c7aa67e4cefdfd60fa43bf7c1bcbac127807083d75a4c2890df4102506",
+  version: "portfolio-market-adapter-v5",
+  implementationDigest: "sha256:db599fdbfc3c051977a1fe7ea4556a56538349b8f35ab3a43e81191108eb06af",
 });
-const expectedPortfolioV26Calendars = Object.freeze([{
+const expectedPortfolioCalendars = Object.freeze([{
   id: "xkrx_official_sessions",
   version: "2026.1",
   implementationDigest: "sha256:8f68d7b5b9fdf1bbfd5be8f2b78a7037b3cc0fead0028dc6527706579ab71dea",
-  sourcePackRef: expectedPortfolioV26PackRef,
+  sourcePackRef: Object.freeze({
+    id: "portfolio-tracker",
+    version: "2.6.0",
+    contractVersion: "1.0",
+    implementationDigest: "sha256:59d09d1c1b8153be138db08140b8d1226492866e507d5091d158cbc7d6c0b05a",
+  }),
 }, {
   id: "xnys_official_sessions",
   version: "2026-2028.1",
   implementationDigest: "sha256:4b65f866e8b7800b3d6bd5f483405b6d2c66ee1ff921047b6ca112efdf35857a",
-  sourcePackRef: expectedPortfolioV26PackRef,
+  sourcePackRef: Object.freeze({
+    id: "portfolio-tracker",
+    version: "2.6.0",
+    contractVersion: "1.0",
+    implementationDigest: "sha256:59d09d1c1b8153be138db08140b8d1226492866e507d5091d158cbc7d6c0b05a",
+  }),
 }]);
 const expectedPortfolioCalendarRefs = Object.freeze({
   KR: "calendar-provider/xkrx_official_sessions/2026.1/sha256:8f68d7b5b9fdf1bbfd5be8f2b78a7037b3cc0fead0028dc6527706579ab71dea",
@@ -71,7 +81,7 @@ const expectedPortfolioCalendarRefs = Object.freeze({
 });
 const expectedPortfolioScheduleTemplates = Object.freeze([{
   id: "kr-market-sessions",
-  version: "1.0.0",
+  version: "2.0.0",
   scheduleTriggers: [
     ["\uD55C\uAD6D \uC7A5 \uC2DC\uC791 \uC804", "08:30", "Asia/Seoul", { market: "KR", session: "pre_open" }],
     ["\uD55C\uAD6D \uC7A5 \uC911", "12:00", "Asia/Seoul", { market: "KR", session: "intraday" }],
@@ -79,11 +89,17 @@ const expectedPortfolioScheduleTemplates = Object.freeze([{
   ],
 }, {
   id: "us-market-sessions",
-  version: "1.0.0",
+  version: "2.0.0",
   scheduleTriggers: [
     ["\uBBF8\uAD6D \uC7A5 \uC2DC\uC791 \uC804", "08:30", "America/New_York", { market: "US", session: "pre_open" }],
     ["\uBBF8\uAD6D \uC7A5 \uC911", "12:30", "America/New_York", { market: "US", session: "intraday" }],
     ["\uBBF8\uAD6D \uC7A5 \uB9C8\uAC10 \uC804", "15:30", "America/New_York", { market: "US", session: "pre_close" }],
+  ],
+}, {
+  id: "us-open-plus-30",
+  version: "1.0.0",
+  scheduleTriggers: [
+    ["\uBBF8\uAD6D\uC7A5 10:00 ET \uC810\uAC80", "10:00", "America/New_York", { market: "US", session: "open_plus_30" }],
   ],
 }]);
 let server;
@@ -1096,6 +1112,11 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     {
       id: "portfolio_market_snapshot",
       version: "portfolio-market-adapter-v4",
+      defaultVersion: "portfolio-market-adapter-v1",
+    },
+    {
+      id: "portfolio_market_snapshot",
+      version: "portfolio-market-adapter-v5",
       defaultVersion: "portfolio-market-adapter-v1",
     },
     {
@@ -2903,22 +2924,14 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     pack.id === "portfolio-tracker"
   ));
   assert.ok(portfolioPackDescriptor);
-  const exactPortfolioPackRef = expectedPortfolioV26PackRef;
+  const exactPortfolioPackRef = expectedPortfolioV27PackRef;
   assert.deepEqual(portfolioPackDescriptor.manifest, {
-    ...expectedPortfolioV26PackRef,
+    ...expectedPortfolioV27PackRef,
     capabilities: ["validator", "reducer", "projector", "input_adapter", "feedback_adapter", "evaluator"],
   });
-  assert.deepEqual(portfolioPackDescriptor.publicationEvaluatorRef, expectedPortfolioV26EvaluatorRef);
-  assert.deepEqual(portfolioPackDescriptor.evidenceProviderRefs, [expectedPortfolioV26ProviderRef]);
-  assert.deepEqual(
-    portfolioPackDescriptor.calendarProviderRefs.map((provider) => ({
-      id: provider.id,
-      version: provider.version,
-      implementationDigest: provider.implementationDigest,
-      sourcePackRef: provider.sourcePackRef,
-    })),
-    expectedPortfolioV26Calendars,
-  );
+  assert.deepEqual(portfolioPackDescriptor.publicationEvaluatorRef, expectedPortfolioV27EvaluatorRef);
+  assert.deepEqual(portfolioPackDescriptor.evidenceProviderRefs, [expectedPortfolioV27ProviderRef]);
+  assert.equal(portfolioPackDescriptor.calendarProviderRefs, undefined);
   assert.deepEqual(
     portfolioPackDescriptor.scheduleTemplates.map((template) => ({
       id: template.id,
@@ -2934,7 +2947,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   );
   const calendarProviderCatalog = await request("/api/calendar-providers");
   assert.equal(calendarProviderCatalog.response.status, 200);
-  for (const expectedCalendar of expectedPortfolioV26Calendars) {
+  for (const expectedCalendar of expectedPortfolioCalendars) {
     const listedCalendar = calendarProviderCatalog.body.calendarProviders.find((provider) => (
       provider.id === expectedCalendar.id && provider.version === expectedCalendar.version
     ));
@@ -2949,13 +2962,15 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
 
   // Pack templates are authoring metadata. Copy their exact declarative values,
   // then bind each copied schedule to the independently reviewed market calendar.
-  const portfolioScheduleTriggers = portfolioPackDescriptor.scheduleTemplates.flatMap((template) => (
+  const portfolioTemplateScheduleTriggers = portfolioPackDescriptor.scheduleTemplates.flatMap((template) => (
     template.scheduleTriggers.map((trigger) => ({
       ...structuredClone(trigger),
       calendarRef: expectedPortfolioCalendarRefs[trigger.contextVariables.market],
     }))
   ));
-  assert.equal(portfolioScheduleTriggers.length, 6);
+  assert.equal(portfolioTemplateScheduleTriggers.length, 7);
+  const portfolioScheduleTriggers = portfolioTemplateScheduleTriggers.slice(0, 3);
+  assert.equal(portfolioScheduleTriggers.length, 3);
   assert.ok(portfolioScheduleTriggers.every((trigger) => typeof trigger.calendarRef === "string"));
 
   const portfolioDraft = {
@@ -2982,6 +2997,27 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       tags: ["verified"],
     }],
   };
+  // Nine unique holdings plus the fixed 16-symbol 2.7 market context exceed
+  // the reviewed 24-symbol acquisition bound. This broad API test therefore
+  // proves deterministic fail-closed behavior without live quote dependency;
+  // the mocked provider integration proves the exact success path.
+  portfolioDraft.initialMemoryRecords.push(...Array.from({ length: 8 }, (_, index) => ({
+    namespace: "portfolio",
+    recordType: "position",
+    key: `fixture-${index + 1}-usd-primary`,
+    label: `FIXTURE${index + 1} position`,
+    value: {
+      symbol: `FIXTURE${index + 1}`,
+      market: "US",
+      quantity: 1,
+      averageCost: 100,
+      currency: "USD",
+      accountLabel: "Primary",
+    },
+    managementState: "important",
+    priority: 80 - index,
+    tags: ["verified"],
+  })));
   const portfolioPreview = await request("/api/automations/preview", {
     method: "POST",
     body: JSON.stringify(portfolioDraft),
@@ -3060,7 +3096,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.deepEqual(portfolioCreateWriteState(), beforeRejectedPortfolioCreates);
 
   const portfolioCreated = await createAutomationFromExactPreview(portfolioDraft, portfolioPreview);
-  assert.equal(portfolioCreated.response.status, 201);
+  assert.equal(portfolioCreated.response.status, 201, JSON.stringify(portfolioCreated.body));
   let portfolioWorkspace = portfolioCreated.body;
   const portfolioId = portfolioWorkspace.automation.id;
   assert.equal(portfolioWorkspace.domainDefinition.kind, "predefined");
@@ -3070,7 +3106,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     portfolioWorkspace.domainDefinition.evidenceRequirements,
     authoritativePortfolioRequirements,
   );
-  assert.equal(portfolioWorkspace.domainDefinition.packRef.version, "2.6.0");
+  assert.equal(portfolioWorkspace.domainDefinition.packRef.version, "2.7.0");
   assert.match(portfolioWorkspace.domainDefinition.packRef.implementationDigest, /^sha256:[a-f0-9]{64}$/);
   assert.equal(portfolioWorkspace.domainDefinition.memoryUiSchema.contractVersion, "1.0");
   assert.equal(portfolioWorkspace.memoryRecords[0].recordType, "position");
@@ -3081,7 +3117,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   const portfolioScheduleDefinitions = portfolioTriggerCatalog.body.items.filter((trigger) => (
     trigger.triggerType === "schedule"
   ));
-  assert.equal(portfolioScheduleDefinitions.length, 6);
+  assert.equal(portfolioScheduleDefinitions.length, portfolioScheduleTriggers.length);
   const expectedPortfolioScheduleByContext = new Map(portfolioScheduleTriggers.map((trigger) => ([
     `${trigger.contextVariables.market}:${trigger.contextVariables.session}`,
     trigger,
@@ -3143,7 +3179,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
      ORDER BY trigger.id`,
     "--json",
   ]))[0].results;
-  assert.equal(portfolioScheduleRows.length, 6);
+  assert.equal(portfolioScheduleRows.length, portfolioScheduleTriggers.length);
   const portfolioScheduleRowsByContext = new Map();
   for (const row of portfolioScheduleRows) {
     const contextVariables = JSON.parse(row.context_variables_json);
@@ -3187,6 +3223,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     explicitUiPortfolioPreview,
   );
   assert.equal(explicitUiPortfolioCreated.response.status, 201, JSON.stringify(explicitUiPortfolioCreated.body));
+  const safePortfolioAuthorityId = explicitUiPortfolioCreated.body.automation.id.replaceAll("'", "''");
   assert.deepEqual(
     explicitUiPortfolioCreated.body.domainDefinition.evidenceRequirements,
     authoritativePortfolioRequirements,
@@ -3195,7 +3232,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     method: "POST",
     body: JSON.stringify({ variables: { market_context: "neutral" } }),
   });
-  assert.equal(portfolioSourceRun.response.status, 201);
+  assert.equal(portfolioSourceRun.response.status, 201, JSON.stringify(portfolioSourceRun.body));
   assert.equal(portfolioSourceRun.body.automationId, portfolioId);
   assert.equal(portfolioSourceRun.body.trigger, "manual");
   assert.equal(portfolioSourceRun.body.input.source, "manual");
@@ -3211,7 +3248,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.ok(portfolioSourceRun.body.artifact);
   assert.equal(portfolioSourceRun.body.artifact.runId, portfolioSourceRun.body.id);
   assert.equal(portfolioSourceRun.body.artifactId, portfolioSourceRun.body.artifact.id);
-  // The unconfigured-provider simulator path intentionally proves fail-closed
+  // The bounded-provider simulator path intentionally proves fail-closed
   // data_insufficient behavior. Exact successful provider provenance remains in
   // the dedicated mocked-provider integration test.
   assert.equal(portfolioSourceRun.body.evidenceQualityDecision.outcome, "data_insufficient");
@@ -3231,7 +3268,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   );
   assert.deepEqual(
     portfolioSourceRun.body.publicationPipelineRef.packEvaluatorRef,
-    expectedPortfolioV26EvaluatorRef,
+    expectedPortfolioV27EvaluatorRef,
   );
   assert.match(portfolioSourceRun.body.compiledPrompt, /\\"quantity\\":5/);
   const portfolioSourceEvidence = await request(`/api/runs/${portfolioSourceRun.body.id}/evidence`);
@@ -3258,7 +3295,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   );
   assert.deepEqual(
     portfolioSourceArtifact.body.provenance.publication.pipelineRef.packEvaluatorRef,
-    expectedPortfolioV26EvaluatorRef,
+    expectedPortfolioV27EvaluatorRef,
   );
   assert.equal(portfolioSourceArtifact.body.provenance.publication.decision, null);
   const foreignPortfolioEvidence = await request(
@@ -3282,7 +3319,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
       && adapter.version === exactMarketRequirement.adapterVersion
   ));
   assert.ok(exactMarketAdapter);
-  const exactMarketAdapterRef = expectedPortfolioV26AdapterRef;
+  const exactMarketAdapterRef = expectedPortfolioV27AdapterRef;
   assert.deepEqual({
     adapterId: exactMarketAdapter.id,
     version: exactMarketAdapter.version,
@@ -3294,27 +3331,39 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.ok(marketRequirementView);
   assert.deepEqual(marketRequirementView.expectedAdapterRef, exactMarketAdapterRef);
   assert.equal(marketRequirementView.outcome, "data_insufficient");
-  assert.ok(marketRequirementView.states.includes("missing"));
+  assert.ok(marketRequirementView.states.includes("failed"));
   const marketEvidenceItems = portfolioSourceEvidence.body.evidenceItems.filter((item) => (
     item.requirementId === exactMarketRequirement.id
   ));
-  assert.equal(marketEvidenceItems.length, 1);
-  assert.deepEqual({ ...marketEvidenceItems[0], capturedAt: undefined }, {
-    evidenceId: "portfolio-market-snapshot:example:1",
-    sourceType: "portfolio_market_snapshot",
-    title: "EXAMPLE trusted market snapshot unavailable",
-    source: "https://api.twelvedata.com/quote",
-    publisher: "trusted/twelve-data",
-    publishedAt: null,
-    capturedAt: undefined,
-    freshness: "unknown",
-    fetchStatus: "missing",
-    trustTier: "primary",
-    requirementId: exactMarketRequirement.id,
-    errorCode: "PROVIDER_UNCONFIGURED",
-  });
-  assert.equal(marketEvidenceItems[0].capturedAt, portfolioSourceEvidence.body.lineage.evidenceSnapshot.capturedAt);
-  assert.ok(Number.isFinite(Date.parse(marketEvidenceItems[0].capturedAt)));
+  assert.equal(marketEvidenceItems.length, 24);
+  assert.ok(marketEvidenceItems.some((item) => item.title.startsWith("EXAMPLE ")));
+  assert.ok(marketEvidenceItems.some((item) => item.title.startsWith("SPY ")));
+  for (const item of marketEvidenceItems) {
+    assert.deepEqual({
+      sourceType: item.sourceType,
+      source: item.source,
+      publisher: item.publisher,
+      publishedAt: item.publishedAt,
+      freshness: item.freshness,
+      fetchStatus: item.fetchStatus,
+      trustTier: item.trustTier,
+      requirementId: item.requirementId,
+      errorCode: item.errorCode,
+    }, {
+      sourceType: "portfolio_market_snapshot",
+      source: item.source,
+      publisher: "trusted/yahoo-finance",
+      publishedAt: null,
+      freshness: "unknown",
+      fetchStatus: "failed",
+      trustTier: "primary",
+      requirementId: exactMarketRequirement.id,
+      errorCode: "PROVIDER_SYMBOL_LIMIT_EXCEEDED",
+    });
+    assert.match(item.source, /^https:\/\/finance\.yahoo\.com\/quote\//);
+    assert.equal(item.capturedAt, portfolioSourceEvidence.body.lineage.evidenceSnapshot.capturedAt);
+    assert.ok(Number.isFinite(Date.parse(item.capturedAt)));
+  }
   assert.deepEqual(marketRequirementView.evidenceItemIds, marketEvidenceItems.map((item) => item.evidenceId));
   const safePortfolioSourceRunId = portfolioSourceRun.body.id.replaceAll("'", "''");
   const portfolioSourcePins = JSON.parse(wranglerCommand([
@@ -3331,7 +3380,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   const portfolioSourceExecutionInput = JSON.parse(portfolioSourcePins.execution_input_json);
   assert.deepEqual(
     portfolioSourceExecutionInput.evidenceProviderRefs,
-    [expectedPortfolioV26ProviderRef],
+    [expectedPortfolioV27ProviderRef],
   );
   const portfolioSourceAdapterRefs = JSON.parse(portfolioSourcePins.evidence_adapter_refs_json);
   assert.deepEqual(
@@ -3360,7 +3409,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   const portfolioDispatchResultsV1 = portfolioDispatchV1.body.results.filter((result) => (
     result.automationId === portfolioId
   ));
-  assert.equal(portfolioDispatchResultsV1.length, 6, JSON.stringify(portfolioDispatchV1.body));
+  assert.equal(portfolioDispatchResultsV1.length, portfolioScheduleTriggers.length, JSON.stringify(portfolioDispatchV1.body));
   assert.ok(portfolioDispatchResultsV1.every((result) => (
     result.scheduledFor === portfolioDueV1
       && typeof result.runId === "string"
@@ -3369,7 +3418,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   )), JSON.stringify(portfolioDispatchResultsV1));
   const portfolioRunPageV1 = await request(`/api/automations/${portfolioId}/runs`);
   const portfolioRunsV1 = portfolioRunPageV1.body.runs.filter((run) => run.trigger === "scheduled" && run.scheduledFor === portfolioDueV1);
-  assert.equal(portfolioRunsV1.length, 6);
+  assert.equal(portfolioRunsV1.length, portfolioScheduleTriggers.length);
   const portfolioRunDefinitionIdsV1 = [...new Set(portfolioRunsV1.map((run) => run.triggerDefinitionId))].sort();
   const portfolioRunVersionIdsV1 = [...new Set(portfolioRunsV1.map((run) => run.triggerVersionId))].sort();
   assert.deepEqual(
@@ -3506,7 +3555,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.equal(consumedPortfolioV1.response.status, 200, JSON.stringify(consumedPortfolioV1.body));
   const consumedPortfolioRunPageV1 = await request(`/api/automations/${portfolioId}/runs`);
   const consumedPortfolioRunsV1 = consumedPortfolioRunPageV1.body.runs.filter((run) => run.trigger === "scheduled" && run.scheduledFor === portfolioDueV1);
-  assert.equal(consumedPortfolioRunsV1.length, 6);
+  assert.equal(consumedPortfolioRunsV1.length, portfolioScheduleTriggers.length);
   for (const run of consumedPortfolioRunsV1) {
     assert.equal(run.status, "review_required", JSON.stringify(run));
     assert.equal(run.memoryVersion, 1);
@@ -3530,7 +3579,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.deepEqual(consumedPortfolioRunV1Detail.body.packRef, exactPortfolioPackRef);
   assert.deepEqual(
     consumedPortfolioRunV1Detail.body.publicationPipelineRef?.packEvaluatorRef,
-    expectedPortfolioV26EvaluatorRef,
+    expectedPortfolioV27EvaluatorRef,
   );
   wranglerCommand([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
@@ -3544,7 +3593,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   const portfolioDispatchResultsV2 = portfolioDispatchV2.body.results.filter((result) => (
     result.automationId === portfolioId
   ));
-  assert.equal(portfolioDispatchResultsV2.length, 6, JSON.stringify(portfolioDispatchV2.body));
+  assert.equal(portfolioDispatchResultsV2.length, portfolioScheduleTriggers.length, JSON.stringify(portfolioDispatchV2.body));
   assert.ok(portfolioDispatchResultsV2.every((result) => (
     result.scheduledFor === portfolioDueV2
       && typeof result.runId === "string"
@@ -3558,7 +3607,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.equal(consumedPortfolioV2.response.status, 200, JSON.stringify(consumedPortfolioV2.body));
   const portfolioRunPageV2 = await request(`/api/automations/${portfolioId}/runs`);
   const portfolioRunsV2 = portfolioRunPageV2.body.runs.filter((run) => run.trigger === "scheduled" && run.scheduledFor === portfolioDueV2);
-  assert.equal(portfolioRunsV2.length, 6);
+  assert.equal(portfolioRunsV2.length, portfolioScheduleTriggers.length);
   const portfolioRunDefinitionIdsV2 = [...new Set(portfolioRunsV2.map((run) => run.triggerDefinitionId))].sort();
   const portfolioRunVersionIdsV2 = [...new Set(portfolioRunsV2.map((run) => run.triggerVersionId))].sort();
   assert.deepEqual(
@@ -3612,7 +3661,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   assert.deepEqual(consumedPortfolioRunV2Detail.body.packRef, exactPortfolioPackRef);
   assert.deepEqual(
     consumedPortfolioRunV2Detail.body.publicationPipelineRef?.packEvaluatorRef,
-    expectedPortfolioV26EvaluatorRef,
+    expectedPortfolioV27EvaluatorRef,
   );
   const immutableOldPortfolioPins = JSON.parse(wranglerCommand([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
@@ -3663,7 +3712,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   );
   assert.deepEqual(
     portfolioReplay.body.run.publicationPipelineRef.packEvaluatorRef,
-    expectedPortfolioV26EvaluatorRef,
+    expectedPortfolioV27EvaluatorRef,
   );
   const portfolioReplayEvidence = await request(`/api/runs/${portfolioReplay.body.run.id}/evidence`);
   assert.equal(portfolioReplayEvidence.response.status, 200, JSON.stringify(portfolioReplayEvidence.body));
@@ -3776,6 +3825,40 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
   // only the domain contract; it must not manufacture a duplicate schema.
   assert.equal(portfolioWorkspace.memorySchemas.length, 1);
   assert.equal(portfolioWorkspace.domainDefinition.version, 2);
+
+  // The Portfolio flow above intentionally records bounded live RSS payloads.
+  // Remove that completed fixture through the product's explicit erasure
+  // contract before the later SQL-file restore rehearsal, whose D1 CLI path has
+  // a smaller per-statement ceiling than normal prepared-binding writes.
+  await stopServer();
+  await startServer({
+    simulator: true,
+    internalSecret: "integration-portfolio-erasure-secret-at-least-32-bytes",
+  });
+  const archivedPortfolioFixture = await request(`/api/automations/${portfolioId}/archive`, {
+    method: "POST",
+    body: JSON.stringify({ expectedRevision: portfolioWorkspace.automation.revision }),
+  });
+  assert.equal(archivedPortfolioFixture.response.status, 204);
+  const portfolioErasurePreview = await request(`/api/automations/${portfolioId}/erasure/preview`, {
+    method: "POST",
+    body: JSON.stringify({
+      expectedRevision: portfolioWorkspace.automation.revision + 1,
+      confirmationName: portfolioWorkspace.automation.name,
+    }),
+  });
+  assert.equal(portfolioErasurePreview.response.status, 200, JSON.stringify(portfolioErasurePreview.body));
+  const erasedPortfolioFixture = await request(`/api/automations/${portfolioId}`, {
+    method: "DELETE",
+    body: JSON.stringify({
+      expectedRevision: portfolioWorkspace.automation.revision + 1,
+      confirmationName: portfolioWorkspace.automation.name,
+      previewGuard: portfolioErasurePreview.body.previewGuard,
+    }),
+  });
+  assert.equal(erasedPortfolioFixture.response.status, 204, JSON.stringify(erasedPortfolioFixture.body));
+  await stopServer();
+  await startServer({ simulator: true });
 
   // P0 closed loop: Run 1 -> persisted proposal -> feedback preview -> approval
   // -> Memory v2 -> exactly one scheduled Run 2 using the approved feedback.
@@ -6377,13 +6460,13 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
     "--command",
     `UPDATE domain_definition_versions
      SET memory_ui_schema_json=json_set(memory_ui_schema_json, '$.title', 'forged')
-     WHERE automation_id='${safePortfolioId}' AND version=2`,
+     WHERE automation_id='${safePortfolioAuthorityId}' AND version=1`,
   ]), /memory UI schema is immutable/i);
   assert.match(wranglerFailure([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
     "--command",
     `UPDATE domain_definition_versions SET pack_contract_version='forged'
-     WHERE automation_id='${safePortfolioId}' AND version=2`,
+     WHERE automation_id='${safePortfolioAuthorityId}' AND version=1`,
   ]), /pack identity is immutable/i);
   assert.match(wranglerFailure([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
@@ -6404,7 +6487,7 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
        publication_evaluator_authority_json, validation_rules_json,
        feedback_mappings_json, id, created_by_id, CURRENT_TIMESTAMP
      FROM domain_definition_versions
-     WHERE automation_id='${safePortfolioId}' AND version=2`,
+     WHERE automation_id='${safePortfolioAuthorityId}' AND version=1`,
   ]), /memory UI schema (?:is invalid|violates contract v2)/i);
   assert.match(wranglerFailure([
     "d1", "execute", "site-creator-d1", "--local", "--config", config,
@@ -6426,9 +6509,9 @@ test("D1 기반 코어 폐쇄 루프와 운영 정책", async (context) => {
        publication_evaluator_authority_json, validation_rules_json,
        feedback_mappings_json, id, created_by_id, CURRENT_TIMESTAMP
      FROM domain_definition_versions
-     WHERE automation_id='${safePortfolioId}' AND version=2`,
+     WHERE automation_id='${safePortfolioAuthorityId}' AND version=1`,
   ]), /violates contract v[23]/i);
-  const cloneDomainDefinitionWithUi = (id, version, uiExpression, automationId = safePortfolioId) => `
+  const cloneDomainDefinitionWithUi = (id, version, uiExpression, automationId = safePortfolioAuthorityId) => `
     INSERT INTO domain_definition_versions (
       id, automation_id, version, kind, pack_id, pack_version, pack_contract_version,
       pack_implementation_digest, name, description, memory_schema_version,

@@ -9,6 +9,7 @@ import {
   projectEvaluationUsage,
 } from "../lib/evaluationMetrics.ts";
 import {
+  codexCliModelUsage,
   createPinnedModelProfile,
   observeOpenAIModelUsage,
   simulatorModelUsage,
@@ -38,6 +39,9 @@ test("evaluation usage projection preserves truthful known, unknown, not-applica
   const notApplicable = simulatorModelUsage(
     createPinnedModelProfile("simulator", "schedio-deterministic-v1"),
   );
+  const externalSubscription = codexCliModelUsage(
+    createPinnedModelProfile("codex_cli", "gpt-5.6-sol"),
+  );
 
   assert.deepEqual(projectEvaluationUsage(known), {
     inputTokens: 1_000,
@@ -65,6 +69,15 @@ test("evaluation usage projection preserves truthful known, unknown, not-applica
     costUnknownReason: null,
     estimatorRef: notApplicable.estimatorRef,
     pricingRef: notApplicable.pricingRef,
+  });
+  assert.deepEqual(projectEvaluationUsage(externalSubscription), {
+    inputTokens: null,
+    outputTokens: null,
+    estimatedCostMicros: null,
+    costStatus: "not_applicable",
+    costUnknownReason: null,
+    estimatorRef: externalSubscription.estimatorRef,
+    pricingRef: externalSubscription.pricingRef,
   });
   for (const incomplete of [
     { costStatus: "not_applicable" as const },

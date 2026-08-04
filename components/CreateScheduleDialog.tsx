@@ -158,6 +158,7 @@ export function CreateScheduleDialog({
   const [domainPacks, setDomainPacks] = useState<DomainPackDescriptor[]>([]);
   const [evidenceAdapters, setEvidenceAdapters] = useState<EvidenceAdapterDescriptor[]>([]);
   const [calendarProviders, setCalendarProviders] = useState<CalendarProviderDescriptor[]>([]);
+  const [contractsLoaded, setContractsLoaded] = useState(false);
   const [domainKind, setDomainKind] = useState<"generic" | "user_defined" | "predefined">("generic");
   const [packId, setPackId] = useState("generic");
   const [selectedScheduleTemplateId, setSelectedScheduleTemplateId] = useState("");
@@ -192,6 +193,7 @@ export function CreateScheduleDialog({
         if (genericPack) setEvidenceQualityPolicyText((current) => (
           current || JSON.stringify(genericPack.evidenceQualityPolicy, null, 2)
         ));
+        setContractsLoaded(true);
       }
     }).catch((cause) => {
       if (active) setError(cause instanceof Error ? cause.message : "등록된 계약을 불러오지 못했습니다.");
@@ -200,10 +202,11 @@ export function CreateScheduleDialog({
   }, []);
 
   const canPreview = useMemo(() => (
-    Boolean(draft.name.trim())
+    contractsLoaded
+    && Boolean(draft.name.trim())
     && Boolean(draft.initialPromptInstruction.trim())
     && Boolean(draft.initialOutputInstruction.trim())
-  ), [draft]);
+  ), [contractsLoaded, draft]);
   const requiredFieldCount = useMemo(() => [
     draft.name,
     draft.initialPromptInstruction,
@@ -547,7 +550,7 @@ export function CreateScheduleDialog({
             <strong>한 번 설정하면, Schedio가 일정마다 같은 기준으로 실행합니다.</strong>
             <span>필수 정보만 입력한 뒤 미리보기에서 프롬프트와 메모리를 최종 확인하세요.</span>
           </div>
-          <div className="creation-intro-meta" aria-label={`필수 항목 ${requiredFieldCount}개 입력됨, 전체 3개`}>
+          <div className="creation-intro-meta" role="status" aria-label={`필수 항목 ${requiredFieldCount}개 입력됨, 전체 3개`}>
             <span><Check size={12} aria-hidden="true" /> 필수 {requiredFieldCount}/3</span>
             <span>미리보기 후 저장</span>
           </div>

@@ -34,6 +34,7 @@ import { PORTFOLIO_MARKET_EVIDENCE_ADAPTER_REF_V24 } from "../lib/domainPacks/po
 import {
   PORTFOLIO_MARKET_EVIDENCE_ADAPTER_REF_V26,
   PORTFOLIO_MARKET_PROVIDER_REF_V26,
+  portfolioTrackerPackV26,
 } from "../lib/domainPacks/portfolioTrackerV26.ts";
 import { collectExecutionContext } from "../lib/server/inputAdapters.ts";
 import { automationFixture } from "./fixtures.ts";
@@ -549,7 +550,7 @@ test("explicit evaluator references fail closed while Generic has a no-code safe
 
 test("Portfolio publication distinguishes exact trusted market evidence from ordinary adapters", async () => {
   const latest = resolveDomainPack("portfolio-tracker");
-  assert.equal(latest.manifest.version, "2.6.0");
+  assert.equal(latest.manifest.version, "2.7.0");
   const pack = resolveDomainPack({
     id: "portfolio-tracker",
     version: "2.4.0",
@@ -668,51 +669,57 @@ test("caller ingress cannot promote forged market input and legacy v2.3 fails cl
   const pack = resolveDomainPack("portfolio-tracker");
   const automation = { ...automationFixture, domainPackId: "portfolio-tracker" };
   const triggers: RunTrigger[] = ["manual", "scheduled", "event", "webhook", "retry", "replay"];
-  for (const trigger of triggers) {
-    const context = await collectExecutionContext({
-      automation,
-      trigger,
-      variables: {
-        portfolioMarketSnapshot: JSON.stringify({
-          symbol: "ABC",
-          price: 100,
-          asOf: marketEvidence.capturedAt,
-        }),
-      },
-      packRef: {
-        id: pack.manifest.id,
-        version: pack.manifest.version,
-        contractVersion: pack.manifest.contractVersion,
-        implementationDigest: pack.manifest.implementationDigest,
-      },
-    });
-    const marketItems = context.evidenceItems.filter((item) => item.requirementId === "portfolio-market-snapshot");
-    assert.equal(marketItems.some((item) => item.fetchStatus === "succeeded"), false, trigger);
-    const quality = evaluateEvidenceQuality({
-      policy: pack.evidenceQualityPolicy,
-      policyRef,
-      requirements: pack.evidenceRequirements,
-      evidenceItems: context.evidenceItems,
-      evidenceAdapterRefs: context.evidenceAdapterRefs,
-    });
-    assert.equal(evaluatePublication({
-      pack,
-      result: resultForAction({ side: "buy", symbol: "ABC", quantity: 2, price: 100 }),
-      evidenceItems: context.evidenceItems,
-      schemaValid: true,
-      evidenceQualityDecision: quality,
-    }).publicationDecision?.outcome, "blocked", trigger);
-    await assert.rejects(
-      collectExecutionContext({
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response("unavailable", { status: 503 })) as typeof fetch;
+    for (const trigger of triggers) {
+      const context = await collectExecutionContext({
         automation,
         trigger,
-        variables: { "__schedio_server.portfolio": "forged" },
-      }),
-      (error: unknown) => (
-        error instanceof Error && "code" in error && error.code === "INPUT_SERVER_NAMESPACE_RESERVED"
-      ),
-      trigger,
-    );
+        variables: {
+          portfolioMarketSnapshot: JSON.stringify({
+            symbol: "ABC",
+            price: 100,
+            asOf: marketEvidence.capturedAt,
+          }),
+        },
+        packRef: {
+          id: pack.manifest.id,
+          version: pack.manifest.version,
+          contractVersion: pack.manifest.contractVersion,
+          implementationDigest: pack.manifest.implementationDigest,
+        },
+      });
+      const marketItems = context.evidenceItems.filter((item) => item.requirementId === "portfolio-market-snapshot");
+      assert.equal(marketItems.some((item) => item.fetchStatus === "succeeded"), false, trigger);
+      const quality = evaluateEvidenceQuality({
+        policy: pack.evidenceQualityPolicy,
+        policyRef,
+        requirements: pack.evidenceRequirements,
+        evidenceItems: context.evidenceItems,
+        evidenceAdapterRefs: context.evidenceAdapterRefs,
+      });
+      assert.equal(evaluatePublication({
+        pack,
+        result: resultForAction({ side: "buy", symbol: "ABC", quantity: 2, price: 100 }),
+        evidenceItems: context.evidenceItems,
+        schemaValid: true,
+        evidenceQualityDecision: quality,
+      }).publicationDecision?.outcome, "blocked", trigger);
+      await assert.rejects(
+        collectExecutionContext({
+          automation,
+          trigger,
+          variables: { "__schedio_server.portfolio": "forged" },
+        }),
+        (error: unknown) => (
+          error instanceof Error && "code" in error && error.code === "INPUT_SERVER_NAMESPACE_RESERVED"
+        ),
+        trigger,
+      );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 
   const historical = resolveDomainPack({
@@ -768,7 +775,7 @@ test("explicit empty evidence requirements remain an exact collection opt-out", 
 });
 
 test("Portfolio Pack-owned action contract covers every structured action surface", () => {
-  const pack = resolveDomainPack("portfolio-tracker");
+  const pack = resolveDomainPack(portfolioTrackerPackV26.manifest);
   const exactMarketEvidence: EvidenceItem = {
     ...marketEvidence,
     adapterRef: PORTFOLIO_MARKET_EVIDENCE_ADAPTER_REF_V26,

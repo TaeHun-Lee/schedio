@@ -20,17 +20,19 @@ interface TodaySchedulePanelProps {
 }
 
 interface ScheduleGroupProps {
+  id: string;
   title: string;
   schedules: ScheduleItem[];
   selectedId: string;
   onSelect: (scheduleId: string) => void;
 }
 
-const groupOrder: Array<{ title: string; statuses: ScheduleStatus[] }> = [
-  { title: "지금 실행 중", statuses: ["running"] },
-  { title: "실행 예정", statuses: ["scheduled", "failed", "review_required"] },
-  { title: "중지됨", statuses: ["paused"] },
-  { title: "완료됨", statuses: ["completed"] },
+const groupOrder: Array<{ id: string; title: string; statuses: ScheduleStatus[] }> = [
+  { id: "running", title: "지금 실행 중", statuses: ["running"] },
+  { id: "attention", title: "주의 필요", statuses: ["failed", "review_required"] },
+  { id: "scheduled", title: "실행 예정", statuses: ["scheduled"] },
+  { id: "paused", title: "중지됨", statuses: ["paused"] },
+  { id: "completed", title: "완료됨", statuses: ["completed"] },
 ];
 
 function ScheduleListItem({
@@ -71,12 +73,14 @@ function ScheduleListItem({
   );
 }
 
-function ScheduleGroup({ title, schedules, selectedId, onSelect }: ScheduleGroupProps) {
+function ScheduleGroup({ id, title, schedules, selectedId, onSelect }: ScheduleGroupProps) {
   if (!schedules.length) return null;
 
+  const headingId = `schedule-group-${id}`;
+
   return (
-    <section className="schedule-group" aria-labelledby={`group-${title}`}>
-      <h3 id={`group-${title}`}>{title}</h3>
+    <section className={`schedule-group schedule-group-${id}`} aria-labelledby={headingId}>
+      <h3 id={headingId}>{title}</h3>
       <ul>
         {schedules.map((schedule) => (
           <ScheduleListItem
@@ -130,6 +134,7 @@ export function TodaySchedulePanel({
           groupOrder.map((group) => (
             <ScheduleGroup
               key={group.title}
+              id={group.id}
               title={group.title}
               schedules={schedules.filter((schedule) => group.statuses.includes(schedule.status))}
               selectedId={selectedId}

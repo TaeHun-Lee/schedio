@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowRight,
   Archive,
   Ban,
   Bot,
@@ -551,7 +552,7 @@ export function AutomationDetailPanel({
       <div className="automation-command-bar">
         <div>
           <span>{automation.scheduleLabel} · {automation.timezone}</span>
-          <strong>{automation.name}</strong>
+          <strong data-testid="selected-automation-title">{automation.name}</strong>
         </div>
         <details className="automation-settings">
           <summary><Settings2 size={15} aria-hidden="true" /> 자동화 설정</summary>
@@ -1010,42 +1011,95 @@ function OverviewTab({
   const activeSchedules = triggerDefinitions.filter((trigger) => (
     trigger.triggerType === "schedule" && trigger.enabled
   ));
+  const nextSchedule = activeSchedules
+    .filter((trigger) => trigger.nextRunAt)
+    .sort((left, right) => left.nextRunAt!.localeCompare(right.nextRunAt!))[0];
+  const automationStatusLabel = workspace.automation.status === "active"
+    ? "활성"
+    : workspace.automation.status === "paused"
+      ? "일시 정지"
+      : workspace.automation.status;
   return (
     <div className="detail-tab-panel automation-overview-tab">
       <header>
-        <div>
+        <div className="automation-overview-heading">
+          <span className="automation-overview-kicker">AUTOMATION SNAPSHOT</span>
           <h2>자동화 개요</h2>
-          <p>현재 정의와 고정된 실행 이력을 구분해서 확인합니다.</p>
+          <p>다음 실행에 적용될 설정과 고정된 최신 결과를 한눈에 확인하세요.</p>
         </div>
-        <span>{workspace.automation.status}</span>
+        <span className={`automation-overview-status status-${workspace.automation.status}`}>
+          <i aria-hidden="true" />
+          {automationStatusLabel}
+        </span>
       </header>
       <div className="automation-overview-grid">
-        <section className="automation-overview-card" aria-label="현재 자동화 버전">
-          <small>현재 설정</small>
-          <strong>Prompt v{workspace.automation.promptVersion} · Memory v{workspace.automation.memoryVersion}</strong>
-          <span>{workspace.domainDefinition.name} · definition v{workspace.domainDefinition.version}</span>
+        <section className="automation-overview-card automation-overview-card-config" aria-label="현재 자동화 버전">
+          <header className="automation-overview-card-header">
+            <span className="automation-overview-card-icon"><Settings2 size={17} aria-hidden="true" /></span>
+            <span>
+              <small>구성 버전</small>
+              <strong>현재 설정</strong>
+            </span>
+          </header>
+          <div className="automation-version-pair">
+            <span><small>프롬프트</small><strong>v{workspace.automation.promptVersion}</strong></span>
+            <span><small>메모리</small><strong>v{workspace.automation.memoryVersion}</strong></span>
+          </div>
+          <p className="automation-overview-domain">
+            <span>{workspace.domainDefinition.name}</span>
+            <small>definition v{workspace.domainDefinition.version}</small>
+          </p>
         </section>
-        <section className="automation-overview-card" aria-label="일정 요약">
-          <small>Schedules</small>
-          <strong>{activeSchedules.length}개 활성 일정</strong>
-          <span>{activeSchedules.map((trigger) => trigger.name).join(" · ") || "활성 일정 없음"}</span>
-          <span>
-            {activeSchedules.filter((trigger) => trigger.nextRunAt).sort((left, right) => (
-              left.nextRunAt!.localeCompare(right.nextRunAt!)
-            )).map((trigger) => `${trigger.name} ${new Date(trigger.nextRunAt!).toLocaleString("ko-KR")}`).join(" · ") || "예정된 실행 없음"}
-          </span>
-          <button className="secondary-button" type="button" onClick={onOpenSchedules}>일정 열기</button>
+        <section className="automation-overview-card automation-overview-card-schedules" aria-label="일정 요약">
+          <header className="automation-overview-card-header">
+            <span className="automation-overview-card-icon"><CalendarDays size={17} aria-hidden="true" /></span>
+            <span>
+              <small>실행 리듬</small>
+              <strong>활성 일정</strong>
+            </span>
+            <span className="automation-overview-count">{activeSchedules.length}</span>
+          </header>
+          <div className="automation-overview-card-copy">
+            <strong>{nextSchedule?.name ?? "예정된 실행 없음"}</strong>
+            <span>{activeSchedules.map((trigger) => trigger.name).join(" · ") || "활성화된 일정이 없습니다."}</span>
+            {nextSchedule?.nextRunAt ? (
+              <time dateTime={nextSchedule.nextRunAt}>
+                다음 실행 {new Date(nextSchedule.nextRunAt).toLocaleString("ko-KR")}
+              </time>
+            ) : null}
+          </div>
+          <button className="automation-overview-link" type="button" onClick={onOpenSchedules}>
+            일정 열기 <ArrowRight size={14} aria-hidden="true" />
+          </button>
         </section>
-        <section className="automation-overview-card" aria-label="최신 결과 요약">
-          <small>Latest Result</small>
-          <strong>{latestResultRun?.artifact?.structuredResult.headline ?? "성공 결과 없음"}</strong>
-          <span>{latestResultRun?.id ?? "아직 immutable artifact가 없습니다."}</span>
-          <button className="secondary-button" type="button" onClick={onOpenLatest} disabled={!latestResultRun}>최신 결과 열기</button>
+        <section className="automation-overview-card automation-overview-card-latest" aria-label="최신 결과 요약">
+          <header className="automation-overview-card-header">
+            <span className="automation-overview-card-icon"><FileText size={17} aria-hidden="true" /></span>
+            <span>
+              <small>LATEST RESULT</small>
+              <strong>최신 리포트</strong>
+            </span>
+          </header>
+          <div className="automation-overview-card-copy">
+            <strong>{latestResultRun?.artifact?.structuredResult.headline ?? "성공 결과 없음"}</strong>
+            <code>{latestResultRun?.id ?? "아직 고정된 결과가 없습니다."}</code>
+          </div>
+          <button className="automation-overview-link" type="button" onClick={onOpenLatest} disabled={!latestResultRun}>
+            최신 결과 열기 <ArrowRight size={14} aria-hidden="true" />
+          </button>
         </section>
-        <section className="automation-overview-card" aria-label="선택한 실행">
-          <small>선택한 실행</small>
-          <strong>{selectedRun?.status ?? "없음"}</strong>
-          <span>{selectedRun?.id ?? "Results에서 과거 실행을 선택할 수 있습니다."}</span>
+        <section className="automation-overview-card automation-overview-card-selected" aria-label="선택한 실행">
+          <header className="automation-overview-card-header">
+            <span className="automation-overview-card-icon"><FileClock size={17} aria-hidden="true" /></span>
+            <span>
+              <small>VIEWING NOW</small>
+              <strong>선택한 실행</strong>
+            </span>
+          </header>
+          <div className="automation-overview-card-copy">
+            <strong>{selectedRun ? runStatusLabels[selectedRun.status] : "선택 없음"}</strong>
+            <code>{selectedRun?.id ?? "리포트 이력에서 실행을 선택할 수 있습니다."}</code>
+          </div>
         </section>
       </div>
     </div>
@@ -1247,12 +1301,20 @@ function MemoryTab({
 }) {
   const [formError, setFormError] = useState("");
   const [domainTestResult, setDomainTestResult] = useState("");
+  const [dismissedProposalId, setDismissedProposalId] = useState("");
+  const [showFallbackProposal, setShowFallbackProposal] = useState(true);
+  const fallbackProposal = showFallbackProposal
+    ? workspace.memoryMutationProposals.find((proposal) => (
+        proposal.status === "pending" && proposal.id !== dismissedProposalId
+      ))
+    : undefined;
   const currentProposal = explicitProposalId
     ? pendingProposal?.id === explicitProposalId
       ? pendingProposal
       : workspace.memoryMutationProposals.find((proposal) => proposal.id === explicitProposalId) ?? null
-    : pendingProposal
-      ?? workspace.memoryMutationProposals.find((proposal) => proposal.status === "pending")
+    : pendingProposal && pendingProposal.id !== dismissedProposalId
+      ? pendingProposal
+      : fallbackProposal
       ?? null;
 
   return (
@@ -1278,7 +1340,11 @@ function MemoryTab({
         <AccessibleActionSheet
           title={currentProposal.proposalType === "schema_migration" ? "도메인·스키마 변경 제안" : currentProposal.proposalType === "domain_change" ? "도메인 정의 변경 제안" : "메모리 변경 제안"}
           description={currentProposal.preview.summary}
-          onClose={onCloseProposal}
+          onClose={() => {
+            setDismissedProposalId(currentProposal.id);
+            setShowFallbackProposal(false);
+            onCloseProposal();
+          }}
           testId="server-proposal-preview"
           returnFocusElement={returnFocusElement}
         >

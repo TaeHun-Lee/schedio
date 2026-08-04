@@ -79,7 +79,7 @@ export interface TrustedEvidenceProviderRegistration {
   version: string;
   implementationDigest: string;
   configDigest: string;
-  secretBinding: string;
+  secretBinding: string | null;
   inputNamespace: string;
   publisher: string;
   policy: JsonValue;
@@ -342,7 +342,7 @@ function assertProviderRegistrationShape(input: TrustedEvidenceProviderRegistrat
     || !VERSION.test(input.version)
     || !DIGEST.test(input.implementationDigest)
     || !DIGEST.test(input.configDigest)
-    || !IDENTIFIER.test(input.secretBinding)
+    || input.secretBinding !== null && !IDENTIFIER.test(input.secretBinding)
     || !IDENTIFIER.test(input.inputNamespace)
     || !input.publisher.trim()
     || input.publisher.length > 160

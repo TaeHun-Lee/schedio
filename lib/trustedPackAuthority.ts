@@ -52,6 +52,7 @@ const REVIEWED_AUTHORITY_DIGESTS = new Set([
   "sha256:5e3e2b9e0d08c9e45bd2dfc86673cbe4536e73fd024c81c651866db91565a3f7",
   "sha256:af00386a7c9c1e0b3f0aae576c7a4307f1a1f57ea3b05647ddc46ff573dd8401",
   "sha256:6a904af61806bc37e491771414fa764edc2b2ae6fe692079c44a3ab16d8eae23",
+  "sha256:a127cf1c6714021689397ba7577a3b23e7a3e2a45537b4a3bef7dd92f0f46965",
 ]);
 const verifiedAuthorities = new WeakSet<object>();
 

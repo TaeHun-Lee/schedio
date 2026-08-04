@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { TodayOccurrencePanel } from "../components/TodayOccurrencePanel.tsx";
+import { ReportHistoryPanel, TodayOccurrencePanel } from "../components/TodayOccurrencePanel.tsx";
 import {
   ArtifactProvenancePanel,
   boundedArtifactContext,
@@ -9,6 +9,7 @@ import {
   DataInsufficientArtifactPanel,
   ExactDomainDataPanel,
   RunEvidencePanel,
+  runProviderPresentation,
   type ExactDomainDataState,
 } from "../components/ResultWorkspace.tsx";
 import { ReportDataRenderer } from "../components/ReportDataRenderer.tsx";
@@ -317,6 +318,34 @@ test("Today renders two identifiable pending approvals with distinct lineage", (
     "result item result-a",
     "result item result-b",
   ]) assert.match(html, new RegExp(value));
+});
+
+test("run provider presentation distinguishes Codex CLI from OpenAI and the simulator", () => {
+  assert.equal(runProviderPresentation("codex_cli", "gpt-5.6-sol"), "Codex CLI · gpt-5.6-sol");
+  assert.equal(runProviderPresentation("openai", "gpt-4.1-mini"), "gpt-4.1-mini");
+  assert.equal(runProviderPresentation("simulator", "schedio-deterministic-v1"), "명시적 시뮬레이터");
+});
+
+test("Reports exposes semantic date controls, quick ranges, and an actionable empty state", () => {
+  const html = renderToStaticMarkup(
+    <ReportHistoryPanel
+      occurrences={[]}
+      range={{
+        from: "2026-08-03T15:00:00.000Z",
+        to: "2026-08-04T15:00:00.000Z",
+      }}
+      onRangeChange={async () => undefined}
+      onSelect={() => undefined}
+    />,
+  );
+
+  assert.match(html, /aria-label="빠른 기간 선택"/);
+  assert.match(html, />오늘</);
+  assert.match(html, />최근 7일</);
+  assert.match(html, />최근 30일</);
+  assert.match(html, /<fieldset class="report-range-fields">/);
+  assert.match(html, /검색 결과 없음/);
+  assert.match(html, /최근 7일 보기/);
 });
 
 test("failed-run evidence renders exact lineage, requirement states, and item provenance without an artifact", () => {

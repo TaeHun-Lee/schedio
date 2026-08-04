@@ -6,6 +6,7 @@ import {
   resolveDomainPack,
   validateDomainPackScheduleTemplates,
 } from "../lib/domainRegistry.ts";
+import { validateScheduleDefinition } from "../lib/schedule.ts";
 
 const validTemplate = [{
   id: "morning",
@@ -36,6 +37,7 @@ test("Pack schedule suggestions are bounded, canonical, immutable registry metad
   assert.deepEqual(portfolio?.scheduleTemplates?.map((template) => [template.id, template.scheduleTriggers.length]), [
     ["kr-market-sessions", 3],
     ["us-market-sessions", 3],
+    ["us-open-plus-30", 1],
   ]);
   assert.ok(portfolio?.scheduleTemplates?.every((template) => /^sha256:[a-f0-9]{64}$/.test(template.templateDigest ?? "")));
 
@@ -72,6 +74,16 @@ test("Pack schedule suggestion validation rejects duplicate, executable-looking 
     ...validTemplate[0],
     scheduleTriggers: new Array(21).fill(validTemplate[0].scheduleTriggers[0]),
   }]), /1 to 20/);
+});
+
+test("an external exact calendar ref is only authoring metadata until runtime resolution", () => {
+  const calendarRef = `calendar-provider/not-installed/1.0.0/sha256:${"a".repeat(64)}`;
+  const accepted = validateDomainPackScheduleTemplates([{
+    ...validTemplate[0],
+    scheduleTriggers: [{ ...validTemplate[0].scheduleTriggers[0], calendarRef }],
+  }]);
+  assert.equal(accepted[0].scheduleTriggers[0].calendarRef, calendarRef);
+  assert.throws(() => validateScheduleDefinition(accepted[0].scheduleTriggers[0]), /calendar/i);
 });
 
 test("Create UI exposes the exact six stages and copies templates into generic editable schedules only", async () => {

@@ -183,7 +183,8 @@ test("한 자동화의 여섯 trigger가 각 시간대의 독립 nextRunAt을 �
 
 test("Portfolio 2.6 exact calendars enforce reviewed closures and close-relative early sessions", () => {
   const registry = portfolioCalendarRegistry();
-  assert.equal(resolveDomainPack("portfolio-tracker").manifest.version, "2.6.0");
+  assert.equal(resolveDomainPack("portfolio-tracker").manifest.version, "2.7.0");
+  assert.equal(resolveDomainPack(portfolioTrackerPackV26.manifest).manifest.version, "2.6.0");
   assert.equal(resolveDomainPack({
     id: "portfolio-tracker",
     version: "2.5.0",

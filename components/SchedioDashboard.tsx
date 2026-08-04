@@ -3,12 +3,14 @@
 import {
   AlertCircle,
   Brain,
+  CalendarDays,
   CheckCircle2,
   FileText,
   Link2,
   LoaderCircle,
   RefreshCcw,
   ShieldCheck,
+  Workflow,
 } from "lucide-react";
 import {
   useCallback,
@@ -712,6 +714,7 @@ export function SchedioDashboard() {
   }
 
   function updateWorkspace(nextWorkspace: AutomationWorkspacePayload) {
+    requestGate.current.invalidate();
     setDashboard((current) => {
       if (!current) return current;
       return {
@@ -793,6 +796,13 @@ export function SchedioDashboard() {
       <nav className="product-navigation" aria-label="제품 주요 화면">
         {PRODUCT_NAVIGATION.map(({ id, label }, index) => {
           const badge = mobileNavBadges[id];
+          const ProductAreaIcon = id === "today"
+            ? CalendarDays
+            : id === "reports"
+              ? FileText
+              : id === "automations"
+                ? Workflow
+                : ShieldCheck;
           return (
           <button
             key={id}
@@ -820,7 +830,8 @@ export function SchedioDashboard() {
               document.querySelector<HTMLButtonElement>(`[data-product-area="${nextArea}"]`)?.focus();
             }}
           >
-            <span>{label}</span>
+            <ProductAreaIcon className="product-navigation-icon" size={16} aria-hidden="true" />
+            <span className="product-navigation-label">{label}</span>
             {badge ? <span className="nav-badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span> : null}
             {badge ? <span className="sr-only" id={`nav-badge-description-${id}`}>{badge}건</span> : null}
           </button>
@@ -896,17 +907,19 @@ export function SchedioDashboard() {
                     : "오늘 범위를 불러오지 못했습니다. 이전 기간의 occurrence는 표시하지 않습니다."}</p>
                 </div>
               ) : null}
-              <TodayOccurrencePanel
-                occurrences={visibleOccurrences}
-                generatedAt={dashboard?.generatedAt ?? new Date().toISOString()}
-                pendingApprovals={dashboard?.pendingApprovals ?? []}
-                pendingApprovalCount={dashboard?.pendingApprovalCount ?? 0}
-                attentionCount={openAttentionCount}
-                searchQuery={searchQuery}
-                onSelect={(occurrence) => void selectOccurrence(occurrence)}
-                onSelectApproval={(item) => void selectPendingApproval(item)}
-                onOpenApprovals={() => commitProductArea("approvals")}
-              />
+              {occurrenceRangeApplied ? (
+                <TodayOccurrencePanel
+                  occurrences={visibleOccurrences}
+                  generatedAt={dashboard?.generatedAt ?? new Date().toISOString()}
+                  pendingApprovals={dashboard?.pendingApprovals ?? []}
+                  pendingApprovalCount={dashboard?.pendingApprovalCount ?? 0}
+                  attentionCount={openAttentionCount}
+                  searchQuery={searchQuery}
+                  onSelect={(occurrence) => void selectOccurrence(occurrence)}
+                  onSelectApproval={(item) => void selectPendingApproval(item)}
+                  onOpenApprovals={() => commitProductArea("approvals")}
+                />
+              ) : null}
               <AdapterObservabilityPanel
                 metrics={adapterMetrics}
                 state={adapterMetricsState}
@@ -926,16 +939,41 @@ export function SchedioDashboard() {
                     : "선택한 리포트 기간을 불러오지 못했습니다."}</p>
                 </div>
               ) : null}
-              <ReportHistoryPanel
-                occurrences={visibleOccurrences}
-                range={reportsRange}
-                onRangeChange={changeDashboardRange}
-                onSelect={(occurrence) => void selectOccurrence(occurrence)}
-              />
+              {occurrenceRangeApplied ? (
+                <ReportHistoryPanel
+                  occurrences={visibleOccurrences}
+                  range={reportsRange}
+                  onRangeChange={changeDashboardRange}
+                  onSelect={(occurrence) => void selectOccurrence(occurrence)}
+                />
+              ) : null}
             </section>
 
             <section className="product-area" hidden={productArea !== "automations"} aria-label="Automations workspace">
-            <div className="dashboard-columns">
+              <header className="panel automation-area-heading">
+                <div className="automation-area-heading-copy">
+                  <span className="automation-area-heading-icon" aria-hidden="true">
+                    <Workflow size={24} />
+                  </span>
+                  <div>
+                    <span className="automation-area-eyebrow">AUTOMATIONS</span>
+                    <h1>자동화 운영</h1>
+                    <p>실행 일정부터 결과, 프롬프트와 메모리까지 한 흐름에서 관리하세요.</p>
+                  </div>
+                </div>
+                <dl className="automation-area-summary" aria-label="자동화 운영 요약">
+                  <div>
+                    <dt>등록 자동화</dt>
+                    <dd>{schedules.length}</dd>
+                  </div>
+                  <div>
+                    <dt>주의 작업</dt>
+                    <dd>{openAttentionCount}</dd>
+                  </div>
+                </dl>
+              </header>
+
+              <div className="dashboard-columns">
               <TodaySchedulePanel
                 schedules={filteredSchedules}
                 selectedId={selectedId}
@@ -1048,7 +1086,7 @@ export function SchedioDashboard() {
         )}
       </main>
 
-      {workspace && typeof document !== "undefined" ? createPortal(
+      {workspace && productArea === "automations" && !isCreateOpen && typeof document !== "undefined" ? createPortal(
         <button
           className="memory-quick-action"
           type="button"

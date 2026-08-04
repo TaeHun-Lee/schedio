@@ -6,14 +6,12 @@ import path from "node:path";
 import test from "node:test";
 import { createEpochCurrentDatabase } from "./helpers/create-epoch-current-database.mjs";
 
-test("Portfolio 2.6 exact provider is pinned through preview, execution, ingress and replay", async () => {
+test("Portfolio 2.7 exact provider is pinned through preview, execution, ingress and replay", async () => {
   const testRoot = await mkdtemp(path.join(tmpdir(), "schedio-portfolio-provider-"));
   process.env.SCHEDIO_SQLITE_PATH = path.join(testRoot, "provider.sqlite3");
   process.env.SCHEDIO_ARTIFACT_DIR = path.join(testRoot, "artifacts");
   process.env.SCHEDIO_SIMULATOR_MODE = "enabled";
-  process.env.SCHEDIO_EVIDENCE_PROVIDER_CREDENTIALS = JSON.stringify({
-    "twelve-data-portfolio-v1": "integration-secret",
-  });
+  delete process.env.SCHEDIO_EVIDENCE_PROVIDER_CREDENTIALS;
   delete process.env.OPENAI_API_KEY;
   register("../scripts/node-cloudflare-loader.mjs", import.meta.url);
 
@@ -30,7 +28,7 @@ test("Portfolio 2.6 exact provider is pinned through preview, execution, ingress
       import("../lib/server/executionService.ts"),
       import("../lib/server/platformRepository.ts"),
       import("../db/index.ts"),
-      import("../lib/domainPacks/portfolioTrackerV26.ts"),
+      import("../lib/domainPacks/portfolioTrackerV27.ts"),
     ]);
     const {
       createAutomation,
@@ -46,10 +44,12 @@ test("Portfolio 2.6 exact provider is pinned through preview, execution, ingress
     const { createTrigger } = platform;
     const { getD1 } = dbModule;
     const {
-      PORTFOLIO_MARKET_EVIDENCE_ADAPTER_REF_V26: exactAdapterRef,
-      PORTFOLIO_MARKET_PROVIDER_REF_V26: exactProviderRef,
+      PORTFOLIO_MARKET_EVIDENCE_ADAPTER_REF_V27: exactAdapterRef,
+      PORTFOLIO_MARKET_PROVIDER_REF_V27: exactProviderRef,
     } = portfolioPack;
+    const { PORTFOLIO_MARKET_CONTEXT_V27 } = await import("../lib/domainPacks/portfolioMarketProviderV27.ts");
     const exactPackRef = exactProviderRef.packRef;
+    const expectedProviderSymbols = ["AAPL", "MSFT", ...PORTFOLIO_MARKET_CONTEXT_V27.map((item) => item.symbol)].sort();
     const assertExactAdapterLineage = (refs) => {
       assert.deepEqual(
         refs.filter((ref) => ref.adapterId === exactAdapterRef.adapterId),
@@ -66,44 +66,61 @@ test("Portfolio 2.6 exact provider is pinned through preview, execution, ingress
     let mode = "success";
     let providerCalls = 0;
     globalThis.fetch = async (input, init) => {
-      const url = new URL(typeof input === "string" ? input : input.url);
-      assert.equal(url.origin, "https://api.twelvedata.com");
-      assert.equal(url.pathname, "/quote");
-      assert.equal(url.searchParams.has("apikey"), false);
-      assert.equal(init?.headers.Authorization, "apikey integration-secret");
-      assert.equal(init?.redirect, "manual");
-      providerCalls += 1;
-      const requested = url.searchParams.get("symbol");
-      const symbol = requested?.split(":")[0] ?? "UNKNOWN";
-      if (mode === "partial" && symbol === "MSFT") {
-        return new Response(JSON.stringify({ code: 403, message: "plan", status: "error" }), {
-          status: 403,
-          headers: { "content-type": "application/json" },
-        });
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+      );
+      if (url.origin === "https://query1.finance.yahoo.com") {
+        assert.match(url.pathname, /^\/v8\/finance\/chart\//);
+        assert.equal(url.searchParams.get("interval"), "1d");
+        assert.equal(url.searchParams.get("range"), "5d");
+        assert.equal(init?.redirect, "manual");
+        providerCalls += 1;
+        const providerSymbol = decodeURIComponent(url.pathname.split("/").at(-1) ?? "UNKNOWN");
+        const symbol = providerSymbol.split(":")[0];
+        if (mode === "partial" && symbol === "MSFT") {
+          return new Response(JSON.stringify({ chart: { result: null, error: { code: "Forbidden" } } }), {
+            status: 403,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (mode === "unavailable") {
+          return new Response(JSON.stringify({ chart: { result: null, error: { code: "Unavailable" } } }), {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        const published = mode === "stale"
+          ? Date.now() - 2 * 60 * 60 * 1_000
+          : Date.now();
+        return new Response(JSON.stringify({
+          chart: {
+            error: null,
+            result: [{
+              meta: {
+                symbol: providerSymbol,
+                longName: `${providerSymbol} fixture`,
+                fullExchangeName: providerSymbol === "KRW=X" ? "CCY" : "NASDAQ",
+                instrumentType: providerSymbol === "KRW=X" ? "CURRENCY" : "ETF",
+                currency: providerSymbol === "KRW=X" ? "KRW" : "USD",
+                regularMarketTime: Math.floor(published / 1_000),
+                regularMarketPrice: 101.5,
+                regularMarketDayHigh: 102,
+                regularMarketDayLow: 99,
+                regularMarketVolume: 1000,
+                previousClose: 100,
+              },
+            }],
+          },
+        }), { status: 200, headers: { "content-type": "application/json" } });
       }
-      const published = mode === "stale"
-        ? Date.now() - 2 * 60 * 60 * 1_000
-        : Date.now();
-      return new Response(JSON.stringify({
-        symbol,
-        name: `${symbol} fixture`,
-        exchange: "NASDAQ",
-        mic_code: "XNAS",
-        currency: "USD",
-        datetime: new Date(published).toISOString(),
-        timestamp: Math.floor(published / 1_000),
-        last_quote_at: Math.floor(published / 1_000),
-        open: "100.0",
-        high: "102.0",
-        low: "99.0",
-        close: "101.5",
-        volume: "1000",
-        change: "1.5",
-      }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(
+        `<?xml version="1.0"?><rss><channel><item><title>Current market update</title><description>Current policy and market facts.</description><link>${url.origin}/current-update</link><pubDate>${new Date().toUTCString()}</pubDate></item></channel></rss>`,
+        { status: 200, headers: { "content-type": "application/rss+xml" } },
+      );
     };
 
     const input = {
-      name: "Portfolio 2.6 provider integration",
+      name: "Portfolio 2.7 provider integration",
       description: "Exact server-owned quote provider lifecycle",
       scheduleKind: "daily",
       weekdays: [],
@@ -188,15 +205,19 @@ test("Portfolio 2.6 exact provider is pinned through preview, execution, ingress
     assertExactAdapterLineage(JSON.parse(persisted.checkpoint_refs));
     assert.deepEqual(intentItems, snapshotItems);
     const providerItems = snapshotItems.filter((item) => item.providerRef);
-    assert.deepEqual(providerItems.map((item) => item.value.symbol).sort(), ["AAPL", "MSFT"]);
+    assert.deepEqual(providerItems.map((item) => item.value.symbol).sort(), expectedProviderSymbols);
     for (const item of providerItems) {
       assert.deepEqual(item.providerRef, exactProviderRef);
       assert.deepEqual(item.adapterRef, exactAdapterRef);
     }
-    assert.doesNotMatch(JSON.stringify(providerItems), /FORGED|integration-secret|credentialBinding|secretBinding/);
-    assert.doesNotMatch(JSON.stringify(snapshotItems), /integration-secret|credentialBinding|secretBinding/);
-    assert.equal(JSON.parse(persisted.intent_quality).outcome, "pass");
-    assert.equal(JSON.parse(persisted.checkpoint_quality).outcome, "pass");
+    assert.doesNotMatch(JSON.stringify(providerItems), /FORGED|credentialBinding|secretBinding/);
+    assert.doesNotMatch(JSON.stringify(snapshotItems), /credentialBinding|secretBinding/);
+    assert.equal(
+      JSON.parse(persisted.intent_quality).outcome,
+      "pass",
+      JSON.stringify({ quality: JSON.parse(persisted.intent_quality), snapshotItems }),
+    );
+    assert.equal(JSON.parse(persisted.checkpoint_quality).outcome, "pass", persisted.checkpoint_quality);
     assert.deepEqual(JSON.parse(persisted.checkpoint_pack), exactPackRef);
     assert.equal(persisted.checkpoint_evidence, persisted.evidence_snapshot_id);
     assert.equal(persisted.provider, "simulator");
@@ -207,7 +228,7 @@ test("Portfolio 2.6 exact provider is pinned through preview, execution, ingress
     assert.equal(sameEvidence.run.status, "review_required");
     assert.equal(providerCalls, callsBeforeSameEvidence);
     const refresh = await replayRun(actor, manual.id, { mode: "refresh_evidence", name: "exact refresh" });
-    assert.equal(providerCalls, callsBeforeSameEvidence + 2);
+    assert.equal(providerCalls, callsBeforeSameEvidence + expectedProviderSymbols.length);
     const refreshed = database.prepare(
       `SELECT run.status, run.error_code, run.input_json AS run_input,
               checkpoint.pack_ref_json AS checkpoint_pack,
@@ -296,7 +317,7 @@ test("Portfolio 2.6 exact provider is pinned through preview, execution, ingress
       assert.deepEqual(pinnedInput.evidenceProviderRefs, [exactProviderRef]);
       assert.deepEqual(JSON.parse(row.checkpoint_pack), exactPackRef);
       assertExactAdapterLineage(JSON.parse(row.checkpoint_refs));
-      assert.deepEqual(pinnedProviderItems.map((item) => item.value.symbol).sort(), ["AAPL", "MSFT"]);
+      assert.deepEqual(pinnedProviderItems.map((item) => item.value.symbol).sort(), expectedProviderSymbols);
       for (const item of pinnedProviderItems) {
         assert.deepEqual(item.providerRef, exactProviderRef);
         assert.deepEqual(item.adapterRef, exactAdapterRef);
@@ -319,27 +340,27 @@ test("Portfolio 2.6 exact provider is pinned through preview, execution, ingress
     assert.equal(staleRow.provider, null);
     assert.equal(JSON.parse(staleRow.evidence_quality_decision_json).outcome, "data_insufficient");
 
-    runtime.env.SCHEDIO_EVIDENCE_PROVIDER_CREDENTIALS = undefined;
+    mode = "unavailable";
     const callsBeforeMissing = providerCalls;
     const missing = await runNow(actor, automationId, {
       portfolioMarketSnapshot: JSON.stringify([{ symbol: "FORGED", price: 999999 }]),
     }, `portfolio-provider-missing-${Date.now()}`);
     assert.equal(missing.status, "review_required");
-    assert.equal(providerCalls, callsBeforeMissing);
+    assert.equal(providerCalls, callsBeforeMissing + expectedProviderSymbols.length * 2);
     const missingItems = JSON.parse(database.prepare(
       "SELECT items_json FROM evidence_snapshots WHERE run_id=?",
     ).get(missing.id).items_json);
     const missingProviderItems = missingItems.filter((item) => item.providerRef);
-    assert.equal(missingProviderItems.length, 2);
-    assert.ok(missingProviderItems.every((item) => item.errorCode === "PROVIDER_UNCONFIGURED"));
+    assert.equal(missingProviderItems.length, expectedProviderSymbols.length);
+    assert.ok(missingProviderItems.every((item) => item.errorCode === "PROVIDER_UNAVAILABLE"));
     assert.doesNotMatch(JSON.stringify(missingProviderItems), /FORGED/);
 
     const refreshUnavailable = await replayRun(actor, manual.id, {
       mode: "refresh_evidence",
-      name: "unconfigured refresh",
+      name: "unavailable refresh",
     });
     assert.equal(refreshUnavailable.run.status, "review_required");
-    assert.equal(providerCalls, callsBeforeMissing);
+    assert.equal(providerCalls, callsBeforeMissing + expectedProviderSymbols.length * 4);
     const refreshUnavailableRow = database.prepare(
       "SELECT provider, evidence_quality_decision_json FROM execution_runs WHERE id=?",
     ).get(refreshUnavailable.run.id);

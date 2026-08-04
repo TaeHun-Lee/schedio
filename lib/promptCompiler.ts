@@ -191,6 +191,9 @@ export function buildPromptCompilerInput({
   const memoryContext = (pack.projectMemory ?? projectMemoryRecords)(memoryRecords);
   const source = executionInput?.source ?? "manual";
   const resolvedPreviousRunSummary = executionInput?.previousRunSummary ?? previousRunSummary;
+  const previousRunSummaryForPrompt = pack.previousRunContextPolicy === "none"
+    ? null
+    : resolvedPreviousRunSummary ?? null;
   const rawContract = {
     contractVersion: "schedio-prompt-input-v1",
     compilerVersion: PROMPT_COMPILER_VERSION,
@@ -262,7 +265,7 @@ export function buildPromptCompilerInput({
     previousRun: {
       state: previewUnavailableDynamicData ? "unavailable_until_execution" : "pinned",
       resultArtifactId: previewUnavailableDynamicData ? null : previousResultArtifactId,
-      summary: previewUnavailableDynamicData ? null : resolvedPreviousRunSummary ?? null,
+      summary: previewUnavailableDynamicData ? null : previousRunSummaryForPrompt,
     },
     reportSchema: domainDefinition?.reportSchema ?? null,
   } as const;

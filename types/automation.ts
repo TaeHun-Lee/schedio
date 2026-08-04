@@ -405,7 +405,7 @@ export type ModelPricingUnknownReason =
 
 export interface ModelPricingRef {
   status: ModelPricingStatus;
-  provider: "openai" | "simulator";
+  provider: "openai" | "codex_cli" | "simulator";
   model: string;
   serviceTier: "default" | null;
   catalogVersion: string;
@@ -415,7 +415,7 @@ export interface ModelPricingRef {
   effectiveDate: string | null;
   retrievedDate: string;
   rates: ModelPricingRates | null;
-  reason?: ModelPricingUnknownReason | "simulator";
+  reason?: ModelPricingUnknownReason | "external_subscription" | "simulator";
 }
 
 export type ModelCostUnknownReason =
@@ -483,7 +483,7 @@ export interface ExecutionRun {
   startedAt?: string;
   completedAt?: string;
   durationMs?: number;
-  provider?: "openai" | "simulator";
+  provider?: "openai" | "codex_cli" | "simulator";
   model?: string;
   usage?: ModelUsage;
   attempt: number;

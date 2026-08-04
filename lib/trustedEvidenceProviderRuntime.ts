@@ -44,7 +44,9 @@ export async function acquirePackProviderInputs(input: {
   assertExactRefs(input.pack, input.expectedRefs);
   return Promise.all(input.expectedRefs.map(async (ref) => {
     const resolved = trustedEvidenceProviderRegistry.resolve(input.pack, ref);
-    const credential = input.credentialFor(resolved.registration.secretBinding);
+    const credential = resolved.registration.secretBinding === null
+      ? undefined
+      : input.credentialFor(resolved.registration.secretBinding);
     return resolved.registration.acquire({
       capturedAt: input.capturedAt,
       memoryRecords: input.memoryRecords,
@@ -63,7 +65,8 @@ export function evidenceProviderReadiness(
     return Object.freeze({
       providerId: ref.providerId,
       version: ref.version,
-      configured: credentialConfigured(resolved.registration.secretBinding),
+      configured: resolved.registration.secretBinding === null
+        || credentialConfigured(resolved.registration.secretBinding),
     });
   }));
 }

@@ -6,6 +6,7 @@ import {
 } from "@/lib/resultSchema";
 import { getRuntimeEnv } from "@/lib/server/runtimeEnv";
 import {
+  codexCliModelUsage,
   evaluatePinnedModelCostLimit,
   MODEL_MAX_OUTPUT_TOKENS,
   observeOpenAIModelUsage,
@@ -20,7 +21,7 @@ import type {
 import type { EvidenceItem, JsonSchema, MemoryRecord } from "@/types/domain";
 import type { ModelProfileRef } from "@/types/platform";
 
-export type ModelProvider = "openai" | "simulator";
+export type ModelProvider = "openai" | "codex_cli" | "simulator";
 export type ModelErrorCode =
   | "MODEL_CREDENTIALS_MISSING"
   | "MODEL_CALL_FAILED"
@@ -120,6 +121,33 @@ function extractOutput(payload: ResponsePayload) {
   return undefined;
 }
 
+function runtimeErrorCode(error: unknown) {
+  if (!error || typeof error !== "object" || !("code" in error)) return undefined;
+  return typeof error.code === "string" ? error.code : undefined;
+}
+
+function normalizedExecution(input: {
+  output: string;
+  provider: ModelProvider;
+  model: string;
+  reportSchema?: JsonSchema;
+  usage: ModelUsage;
+}): ModelExecutionResult {
+  const normalized = parseStructuredResult(input.output, input.reportSchema);
+  const valid = Boolean(normalized.value);
+  return {
+    structuredResult: valid
+      ? normalized.value as ModelStructuredResult
+      : createReviewRequiredResult(input.output),
+    rawOutput: input.output,
+    provider: input.provider,
+    model: input.model,
+    needsReview: !valid,
+    normalizationStatus: normalized.normalizationStatus,
+    usage: input.usage,
+  };
+}
+
 export async function executeModel(input: {
   compiledPrompt: string;
   memoryRecords: MemoryRecord[];
@@ -161,6 +189,91 @@ export async function executeModel(input: {
       normalizationStatus: "strict",
       usage: simulatorModelUsage(profile),
     };
+  }
+  if (profile.provider === "codex_cli") {
+    const executor = bindings.SCHEDIO_CODEX_CLI_EXECUTOR;
+    if (
+      bindings.SCHEDIO_MODEL_GATEWAY !== "codex_cli"
+      || typeof executor !== "function"
+    ) {
+      throw new ModelGatewayError(
+        "Pinned Codex CLI model profile is unavailable",
+        "MODEL_CREDENTIALS_MISSING",
+        false,
+      );
+    }
+    let output: string;
+    try {
+      const response = await executor({
+        compiledPrompt: input.compiledPrompt,
+        model,
+        outputSchema: createStructuredResultJsonSchema(input.reportSchema),
+        timeoutMs: input.timeoutMs ?? 45_000,
+      });
+      output = response.output;
+    } catch (error) {
+      const code = runtimeErrorCode(error);
+      if ([
+        "CODEX_CLI_AUTH_FAILED",
+        "CODEX_CLI_AUTH_MISSING",
+        "CODEX_CLI_AUTH_INVALID",
+        "CODEX_CLI_EXECUTABLE_MISSING",
+        "CODEX_CLI_NOT_CONFIGURED",
+        "CODEX_CLI_PATH_INVALID",
+        "CODEX_CLI_SPAWN_FAILED",
+      ].includes(code ?? "")) {
+        throw new ModelGatewayError(
+          "Codex CLI runtime configuration is unavailable",
+          "MODEL_CREDENTIALS_MISSING",
+          false,
+        );
+      }
+      if (code === "CODEX_CLI_RATE_LIMITED") {
+        throw new ModelGatewayError(
+          "Codex CLI rate limit",
+          "MODEL_RATE_LIMITED",
+          true,
+        );
+      }
+      if (code === "CODEX_CLI_TOKEN_LIMIT") {
+        throw new ModelGatewayError(
+          "Codex CLI token limit",
+          "MODEL_TOKEN_LIMIT",
+          false,
+        );
+      }
+      if (code === "CODEX_CLI_TIMEOUT") {
+        throw new ModelGatewayError(
+          "Codex CLI model execution exceeded the timeout",
+          "MODEL_TIMEOUT",
+          true,
+        );
+      }
+      throw new ModelGatewayError(
+        "Codex CLI model execution failed",
+        "MODEL_CALL_FAILED",
+        ![
+          "CODEX_CLI_MODEL_INVALID",
+          "CODEX_CLI_MODEL_UNAVAILABLE",
+          "CODEX_CLI_DIAGNOSTIC_LIMIT",
+          "CODEX_CLI_RESULT_LIMIT",
+        ].includes(code ?? ""),
+      );
+    }
+    if (typeof output !== "string" || !output.trim()) {
+      throw new ModelGatewayError(
+        "Codex CLI did not produce output",
+        "EMPTY_MODEL_OUTPUT",
+        true,
+      );
+    }
+    return normalizedExecution({
+      output,
+      provider: "codex_cli",
+      model,
+      reportSchema: input.reportSchema,
+      usage: codexCliModelUsage(profile),
+    });
   }
   if (!apiKey) {
     throw new ModelGatewayError(
@@ -240,24 +353,18 @@ export async function executeModel(input: {
       );
     }
 
-    const normalized = parseStructuredResult(output.text, input.reportSchema);
-    const valid = Boolean(normalized.value);
-    return {
-      structuredResult: valid
-        ? normalized.value as ModelStructuredResult
-        : createReviewRequiredResult(output.text),
-      rawOutput: output.text,
+    return normalizedExecution({
+      output: output.text,
       provider: "openai",
       model,
-      needsReview: !valid,
-      normalizationStatus: normalized.normalizationStatus,
+      reportSchema: input.reportSchema,
       usage: observeOpenAIModelUsage({
         profile,
         actualModel: payload.model,
         actualServiceTier: payload.service_tier,
         usage: payload.usage,
       }),
-    };
+    });
   } catch (error) {
     if (error instanceof ModelGatewayError) throw error;
     if (error instanceof Error && error.name === "AbortError") {

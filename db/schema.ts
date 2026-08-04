@@ -486,7 +486,7 @@ export const executionRuns = sqliteTable("execution_runs", {
   startedAt: text("started_at"),
   completedAt: text("completed_at"),
   durationMs: integer("duration_ms"),
-  provider: text("provider", { enum: ["openai", "simulator"] }),
+  provider: text("provider", { enum: ["openai", "codex_cli", "simulator"] }),
   model: text("model"),
   usageJson: text("usage_json", { mode: "json" }).$type<ModelUsage>(),
   attempt: integer("attempt").notNull().default(1),

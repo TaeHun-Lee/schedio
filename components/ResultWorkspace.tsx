@@ -67,6 +67,16 @@ function formatDuration(durationMs?: number) {
   return `${minutes}:${seconds}`;
 }
 
+export function runProviderPresentation(
+  provider: ExecutionRun["provider"] | undefined,
+  model: string | undefined,
+) {
+  if (provider === "codex_cli") return `Codex CLI · ${model ?? "모델 미상"}`;
+  if (provider === "openai") return model ?? "OpenAI";
+  if (provider === "simulator") return "명시적 시뮬레이터";
+  return model ?? "모델 미상";
+}
+
 export function citationValidationPresentation(summary: ReportValidationSummary) {
   if (summary.citationState === "not_applicable") {
     return { title: "검증할 claim 없음", detail: "claim 없음" };
@@ -681,7 +691,7 @@ function MemoryContext({
                 <strong>{index === 0 ? "최신 실행" : `${index + 1}번째 이전 실행`}</strong>
                 <span>
                   Prompt v{run.promptVersion} · Memory v{run.memoryVersion}
-                  {run.provider ? ` · ${run.provider === "openai" ? run.model ?? "OpenAI" : "시뮬레이터"}` : ""}
+                  {run.provider ? ` · ${runProviderPresentation(run.provider, run.model)}` : ""}
                 </span>
               </div>
               <small>{run.status === "running" ? "실행 중" : formatDuration(run.durationMs)}</small>
@@ -832,7 +842,7 @@ export function ResultWorkspace({
           </span>
           <span>
             <Bot size={14} aria-hidden="true" />
-            {run?.provider === "simulator" ? "명시적 시뮬레이터" : run?.model ?? automation.model}
+            {runProviderPresentation(run?.provider, run?.model ?? automation.model)}
           </span>
           <span>Prompt v{run?.promptVersion ?? automation.promptVersion}</span>
           <span>Memory v{run?.memoryVersion ?? automation.memoryVersion}</span>

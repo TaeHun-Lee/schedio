@@ -40,6 +40,15 @@ test("current runs pin the exact server policy and a deterministic under-budget 
   assert.equal(simulatorDecision.status, "allowed");
   assert.equal(simulatorDecision.reason, "simulator");
   assert.equal(simulatorDecision.worstCaseCostMicros, 0);
+
+  const codex = createPinnedModelProfile("codex_cli", "gpt-5.5", prompt);
+  const codexDecision = evaluatePinnedModelCostLimit({
+    profile: codex,
+    compiledPrompt: prompt,
+  });
+  assert.equal(codexDecision.status, "allowed");
+  assert.equal(codexDecision.reason, "external_subscription");
+  assert.equal(codexDecision.worstCaseCostMicros, null);
 });
 
 test("unknown pricing, over-limit envelopes, forged policy, and historical shapes fail closed", () => {
@@ -127,4 +136,11 @@ test("execution rejects cost before the gateway call and provider/artifact side 
   const executeModel = gateway.slice(gateway.indexOf("export async function executeModel"));
   assert.ok(executeModel.indexOf("assertModelExecutionCost({") >= 0);
   assert.ok(executeModel.indexOf("assertModelExecutionCost({") < executeModel.indexOf("await fetch("));
+  assert.match(executeModel, /profile\.provider === "codex_cli"/);
+  assert.match(executeModel, /SCHEDIO_CODEX_CLI_EXECUTOR/);
+  assert.match(executeModel, /createStructuredResultJsonSchema\(input\.reportSchema\)/);
+  assert.match(executeModel, /CODEX_CLI_AUTH_FAILED/);
+  assert.match(executeModel, /MODEL_CREDENTIALS_MISSING/);
+  assert.match(execution, /SCHEDIO_MODEL_GATEWAY === "codex_cli"/);
+  assert.match(execution, /createPinnedModelProfile\(\s*"codex_cli"/);
 });

@@ -135,7 +135,7 @@ export const GPT_4_1_MINI_STANDARD_PRICING_REF = pricingRef({
 });
 
 function unknownPricingRef(
-  provider: "openai" | "simulator",
+  provider: ModelProfileRef["provider"],
   model: string,
   reason: ModelPricingUnknownReason,
 ) {
@@ -170,11 +170,28 @@ function simulatorPricingRef(model: string) {
   });
 }
 
+function codexCliPricingRef(model: string) {
+  return pricingRef({
+    status: "not_applicable",
+    provider: "codex_cli",
+    model,
+    serviceTier: null,
+    catalogVersion: CATALOG_VERSION,
+    catalogDigest: CATALOG_DIGEST,
+    sourceUrl: null,
+    effectiveDate: null,
+    retrievedDate: PRICING_DATE,
+    rates: null,
+    reason: "external_subscription",
+  });
+}
+
 export function resolveModelPricingRef(
-  provider: "openai" | "simulator",
+  provider: ModelProfileRef["provider"],
   model: string,
 ): ModelPricingRef {
   if (provider === "simulator") return simulatorPricingRef(model);
+  if (provider === "codex_cli") return codexCliPricingRef(model);
   if (model === GPT_4_1_MINI_STANDARD_PRICING_REF.model) return GPT_4_1_MINI_STANDARD_PRICING_REF;
   return unknownPricingRef(provider, model, "unsupported_model");
 }
@@ -258,6 +275,7 @@ export interface ModelCostGateDecision {
   status: ModelCostGateStatus;
   reason:
     | "within_limit"
+    | "external_subscription"
     | "simulator"
     | "legacy_unverified"
     | "policy_identity_mismatch"
@@ -333,12 +351,13 @@ export function evaluatePinnedModelCostLimit(input: {
     };
   }
   if (pricing.status === "not_applicable") {
+    const externalSubscription = pricing.reason === "external_subscription";
     return {
       ...base,
       status: "allowed",
-      reason: "simulator",
+      reason: externalSubscription ? "external_subscription" : "simulator",
       verification: "current_verified",
-      worstCaseCostMicros: 0,
+      worstCaseCostMicros: externalSubscription ? null : 0,
       pricingStatus: "not_applicable",
     };
   }
@@ -486,6 +505,20 @@ export function simulatorModelUsage(profile: ModelProfileRef): ModelUsage {
     totalTokens: 0,
     costStatus: "not_applicable",
     estimatedCostMicros: 0,
+    actualServiceTier: null,
+    estimatorRef: MODEL_COST_ESTIMATOR_REF,
+    pricingRef: pricingRefForProfile(profile),
+  };
+}
+
+export function codexCliModelUsage(profile: ModelProfileRef): ModelUsage {
+  return {
+    inputTokens: null,
+    cachedInputTokens: null,
+    outputTokens: null,
+    totalTokens: null,
+    costStatus: "not_applicable",
+    estimatedCostMicros: null,
     actualServiceTier: null,
     estimatorRef: MODEL_COST_ESTIMATOR_REF,
     pricingRef: pricingRefForProfile(profile),

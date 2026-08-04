@@ -106,7 +106,9 @@ function hasCanonicalPricingRef(
 ): value is ModelPricingRef {
   if (!value || typeof value !== "object") return false;
   const pricingRef = value as ModelPricingRef;
-  if ((pricingRef.provider !== "openai" && pricingRef.provider !== "simulator")
+  if ((pricingRef.provider !== "openai"
+      && pricingRef.provider !== "codex_cli"
+      && pricingRef.provider !== "simulator")
     || typeof pricingRef.model !== "string"
     || pricingRef.status !== expectedStatus) {
     return false;
@@ -138,10 +140,13 @@ function classifyCostObservation(value: CostObservationInput) {
     return { status: "known" as const, cost };
   }
   if (value.costStatus === "not_applicable"
-    && cost === 0
     && hasEstimatorRef
     && hasCanonicalPricingRef(value.pricingRef, "not_applicable")) {
-    return { status: "not_applicable" as const, cost: 0 };
+    const externalSubscription = (value.pricingRef as ModelPricingRef).reason === "external_subscription";
+    if ((externalSubscription && value.estimatedCostMicros === null)
+      || (!externalSubscription && cost === 0)) {
+      return { status: "not_applicable" as const, cost: externalSubscription ? null : 0 };
+    }
   }
   return { status: "unknown" as const, cost: null };
 }

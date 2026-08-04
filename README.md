@@ -38,7 +38,7 @@ npx wrangler dev --local --port 3000 --config dist/server/wrangler.json --var SC
 
 `http://127.0.0.1:3000`에서 확인할 수 있습니다. 시뮬레이터는 위와 같이 명시적으로 켠 로컬 검증에서만 동작하며 실행 이력의 공급자가 `simulator`로 기록됩니다. 실제 모델 성공으로 위장하거나 자격 증명 누락 시 자동으로 폴백하지 않습니다.
 
-실제 모델을 검증하려면 Worker 런타임에 `OPENAI_API_KEY`를 비밀 값으로 주입하고 `SCHEDIO_SIMULATOR_MODE`를 제거합니다. 선택적으로 `OPENAI_MODEL`, `SCHEDIO_INTERNAL_SECRET`, `SCHEDIO_NOTIFICATION_WEBHOOK_URL`을 설정할 수 있습니다.
+실제 모델을 검증하려면 Worker 런타임에 `OPENAI_API_KEY`를 비밀 값으로 주입하거나, self-host Node runtime에 `SCHEDIO_MODEL_GATEWAY=codex_cli`와 로그인된 Codex CLI 경로·home·exact model을 설정하고 `SCHEDIO_SIMULATOR_MODE`를 비활성화합니다. Codex CLI와 evidence provider의 secret-safe 설정은 [운영·복구 런북](docs/reference/OPERATIONS.md)을 따릅니다. Portfolio 2.7의 Yahoo Finance provider는 공개 endpoint를 사용해 API key가 필요 없지만, 이전 2.5/2.6 실행의 exact replay에는 Twelve Data binding이 계속 필요합니다. 선택적으로 `OPENAI_MODEL`, `SCHEDIO_INTERNAL_SECRET`, `SCHEDIO_NOTIFICATION_WEBHOOK_URL`을 설정할 수 있습니다.
 
 ## 검증
 

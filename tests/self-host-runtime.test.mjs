@@ -10,13 +10,177 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 process.env.SCHEDIO_SQLITE_PATH = path.join(testRoot, "env.sqlite3");
 process.env.SCHEDIO_ARTIFACT_DIR = path.join(testRoot, "env-artifacts");
 
-const { NodeD1Database, NodeR2Bucket, env } = await import(
+const { NodeD1Database, NodeR2Bucket, codexCliRuntimeInternals, env } = await import(
   "../scripts/node-cloudflare-runtime.mjs"
 );
 
 test.after(() => {
   env.DB.database.close();
   fs.rmSync(testRoot, { recursive: true, force: true });
+});
+
+test("Codex CLI runtime strips application secrets and disables agent tools", () => {
+  const previousSecret = process.env.SCHEDIO_INTERNAL_SECRET;
+  process.env.SCHEDIO_INTERNAL_SECRET = "must-not-reach-codex";
+  try {
+    const childEnvironment = codexCliRuntimeInternals.codexChildEnvironment({
+      executable: path.join(testRoot, "bin", "codex"),
+      codexHome: path.join(testRoot, "codex-home"),
+    });
+    assert.equal(childEnvironment.SCHEDIO_INTERNAL_SECRET, undefined);
+    assert.equal(childEnvironment.SCHEDIO_EVIDENCE_PROVIDER_CREDENTIALS, undefined);
+    assert.equal(childEnvironment.OPENAI_API_KEY, undefined);
+    assert.equal(childEnvironment.CODEX_HOME, path.join(testRoot, "codex-home"));
+    assert.ok(codexCliRuntimeInternals.hardeningOverrides.includes("features.shell_tool=false"));
+    assert.ok(codexCliRuntimeInternals.hardeningOverrides.includes('web_search="disabled"'));
+    assert.ok(codexCliRuntimeInternals.hardeningOverrides.includes("features.multi_agent=false"));
+    assert.ok(codexCliRuntimeInternals.hardeningOverrides.includes("mcp_servers={}"));
+    assert.ok(codexCliRuntimeInternals.hardeningOverrides.includes("apps={}"));
+    assert.equal(
+      codexCliRuntimeInternals.classifyCodexFailure("401 Unauthorized token_expired"),
+      "CODEX_CLI_AUTH_FAILED",
+    );
+    assert.equal(
+      codexCliRuntimeInternals.classifyCodexFailure("429 rate limit"),
+      "CODEX_CLI_RATE_LIMITED",
+    );
+
+    const args = codexCliRuntimeInternals.codexCliArguments({
+      model: "gpt-5.5",
+      schemaPath: path.join(testRoot, "schema.json"),
+      resultPath: path.join(testRoot, "result.json"),
+      workingDirectory: testRoot,
+    });
+    for (const required of [
+      "--strict-config",
+      "--ephemeral",
+      "--sandbox",
+      "read-only",
+      "--skip-git-repo-check",
+      "--output-schema",
+      "--output-last-message",
+      "--config",
+    ]) assert.ok(args.includes(required), required);
+    assert.equal(args.at(-1), "-");
+    assert.equal(args.includes("must-not-reach-codex"), false);
+  } finally {
+    if (previousSecret === undefined) delete process.env.SCHEDIO_INTERNAL_SECRET;
+    else process.env.SCHEDIO_INTERNAL_SECRET = previousSecret;
+  }
+});
+
+test("Codex CLI runtime rejects implicit configuration and bounds auth or result files", async () => {
+  const executable = path.join(testRoot, "bin", "codex");
+  const codexHome = path.join(testRoot, "source-codex-home");
+  assert.deepEqual(codexCliRuntimeInternals.validateCodexCliConfiguration({
+    executable,
+    codexHome,
+    model: "gpt-5.6-sol",
+  }), {
+    executable: path.normalize(executable),
+    sourceCodexHome: path.normalize(codexHome),
+    model: "gpt-5.6-sol",
+  });
+  for (const invalid of [
+    { executable: "codex", codexHome, model: "gpt-5.6-sol", code: "CODEX_CLI_PATH_INVALID" },
+    { executable, codexHome: ".codex", model: "gpt-5.6-sol", code: "CODEX_CLI_PATH_INVALID" },
+    { executable, codexHome, model: "../../unsafe", code: "CODEX_CLI_MODEL_INVALID" },
+    { executable, codexHome, model: "", code: "CODEX_CLI_NOT_CONFIGURED" },
+  ]) {
+    assert.throws(
+      () => codexCliRuntimeInternals.validateCodexCliConfiguration(invalid),
+      (error) => error?.code === invalid.code,
+    );
+  }
+
+  const resultPath = path.join(testRoot, "bounded-result.json");
+  fs.writeFileSync(resultPath, '{"status":"ok"}', { mode: 0o600 });
+  assert.equal((await codexCliRuntimeInternals.readBoundedRegularFile(
+    resultPath,
+    64,
+    "MISSING",
+    "INVALID",
+  )).toString("utf8"), '{"status":"ok"}');
+  fs.writeFileSync(resultPath, "x".repeat(65), { mode: 0o600 });
+  await assert.rejects(
+    codexCliRuntimeInternals.readBoundedRegularFile(resultPath, 64, "MISSING", "INVALID"),
+    (error) => error?.code === "INVALID",
+  );
+  await assert.rejects(
+    codexCliRuntimeInternals.readBoundedRegularFile(`${resultPath}.missing`, 64, "MISSING", "INVALID"),
+    (error) => error?.code === "MISSING",
+  );
+});
+
+test("Codex CLI runtime persists rotated auth across two isolated executions", async () => {
+  const codexHome = path.join(testRoot, "rotating-codex-home");
+  const sourceAuthPath = path.join(codexHome, "auth.json");
+  fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(sourceAuthPath, JSON.stringify({ refreshToken: "refresh-0" }), { mode: 0o600 });
+
+  const previousPath = process.env.SCHEDIO_CODEX_CLI_PATH;
+  const previousHome = process.env.SCHEDIO_CODEX_HOME;
+  process.env.SCHEDIO_CODEX_CLI_PATH = process.execPath;
+  process.env.SCHEDIO_CODEX_HOME = codexHome;
+  const isolatedHomes = [];
+  let invocation = 0;
+  const runProcess = async ({ args, childEnvironment }) => {
+    invocation += 1;
+    isolatedHomes.push(path.dirname(childEnvironment.CODEX_HOME));
+    const isolatedAuthPath = path.join(childEnvironment.CODEX_HOME, "auth.json");
+    assert.deepEqual(JSON.parse(fs.readFileSync(isolatedAuthPath, "utf8")), {
+      refreshToken: `refresh-${invocation - 1}`,
+    });
+    fs.writeFileSync(
+      isolatedAuthPath,
+      JSON.stringify({ refreshToken: `refresh-${invocation}` }),
+      { mode: 0o600 },
+    );
+    if (invocation === 2) {
+      fs.writeFileSync(sourceAuthPath, JSON.stringify({ refreshToken: "external-login" }), {
+        mode: 0o600,
+      });
+    }
+    const resultPath = args[args.indexOf("--output-last-message") + 1];
+    fs.writeFileSync(resultPath, JSON.stringify({ status: "ok", invocation }), { mode: 0o600 });
+  };
+
+  try {
+    for (let expectedInvocation = 1; expectedInvocation <= 2; expectedInvocation += 1) {
+      const result = await codexCliRuntimeInternals.executeCodexCliOnce({
+        model: "gpt-5.6-sol",
+        compiledPrompt: "Return JSON.",
+        outputSchema: { type: "object" },
+        timeoutMs: 5_000,
+      }, { runProcess });
+      assert.deepEqual(JSON.parse(result.output), { status: "ok", invocation: expectedInvocation });
+    }
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(codexHome, ".schedio-auth.json"), "utf8")), {
+      refreshToken: "refresh-2",
+    });
+    assert.deepEqual(JSON.parse(fs.readFileSync(sourceAuthPath, "utf8")), {
+      refreshToken: "external-login",
+    });
+    assert.equal(invocation, 2);
+    assert.ok(isolatedHomes.every((executionRoot) => !fs.existsSync(executionRoot)));
+    assert.deepEqual(
+      fs.readdirSync(codexHome).sort(),
+      [".schedio-auth.json", "auth.json"],
+    );
+
+    const lease = await codexCliRuntimeInternals.acquireCodexAuthLease(codexHome);
+    await assert.rejects(
+      codexCliRuntimeInternals.acquireCodexAuthLease(codexHome),
+      (error) => error?.code === "CODEX_CLI_AUTH_LOCKED",
+    );
+    await lease.release();
+    assert.equal(fs.existsSync(path.join(codexHome, ".schedio-auth.lock")), false);
+  } finally {
+    if (previousPath === undefined) delete process.env.SCHEDIO_CODEX_CLI_PATH;
+    else process.env.SCHEDIO_CODEX_CLI_PATH = previousPath;
+    if (previousHome === undefined) delete process.env.SCHEDIO_CODEX_HOME;
+    else process.env.SCHEDIO_CODEX_HOME = previousHome;
+  }
 });
 
 test("self-hosted D1 adapter supports prepared statements and atomic batches", async () => {

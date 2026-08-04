@@ -670,6 +670,8 @@ export interface DomainPackDescriptor {
   reportSchema?: JsonSchema;
   /** Declarative Pack instruction persisted into each immutable DomainDefinition version. */
   promptFragment?: string;
+  /** Controls whether the prior result summary is exposed to the model prompt. */
+  previousRunContextPolicy?: "summary" | "none";
   feedbackInputSchema?: JsonSchema;
   memoryUiSchema?: MemoryUiSchema;
   sampleMemoryOperations?: MemoryMutationOperation[];
@@ -722,7 +724,7 @@ export interface ExecutionCheckpoint {
   resultValidatorVersion: string;
   model: string;
   modelProfile: {
-    provider: "openai" | "simulator";
+    provider: "openai" | "codex_cli" | "simulator";
     model: string;
   };
   resultSchemaRef: {

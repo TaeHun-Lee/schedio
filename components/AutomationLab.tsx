@@ -401,14 +401,17 @@ export function AutomationLab({
             const timezone = trigger.config.timezone ?? "UTC";
             const preview = schedulePreviews[trigger.id];
             return (
-            <form
+            <div
               role="listitem"
+              className="schedule-timeline-item"
               key={`${trigger.id}-${trigger.revision}`}
-              onSubmit={(event) => void updateScheduleTrigger(event, trigger)}
-              onInput={() => invalidateSchedulePreview(trigger.id)}
-              aria-label={`${trigger.name} 일정 편집`}
-              data-testid={`schedule-timeline-item-${trigger.id}`}
             >
+              <form
+                onSubmit={(event) => void updateScheduleTrigger(event, trigger)}
+                onInput={() => invalidateSchedulePreview(trigger.id)}
+                aria-label={`${trigger.name} 일정 편집`}
+                data-testid={`schedule-timeline-item-${trigger.id}`}
+              >
               <header className="schedule-timeline-heading">
                 <div><strong>{trigger.name}</strong><small>{previewedRunLabel(trigger.nextRunAt ?? null, timezone)}</small></div>
                 <span className={trigger.enabled ? "schedule-enabled" : "schedule-disabled"}>{trigger.enabled ? "활성" : "비활성"}</span>
@@ -449,7 +452,8 @@ export function AutomationLab({
                 <button className="secondary-button" type="submit" disabled={Boolean(busy)}>변경 미리보기</button>
                 <button className="primary-button" type="button" disabled={Boolean(busy) || !preview?.hasChanges} onClick={() => void saveUpdatedSchedule(trigger)}>미리 본 새 버전 저장</button>
               </div>
-            </form>
+              </form>
+            </div>
           );})}
         </div>
         </section>

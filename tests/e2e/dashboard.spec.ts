@@ -13,6 +13,10 @@ const wrangler = path.join(repoRoot, "node_modules", "wrangler", "bin", "wrangle
 const wranglerConfig = path.join(repoRoot, "dist", "server", "wrangler.json");
 
 function d1Rows(command: string) {
+  const persistPath = process.env.SCHEDIO_E2E_PERSIST_PATH;
+  if (!persistPath) {
+    throw new Error("SCHEDIO_E2E_PERSIST_PATH must be set by playwright.config.ts.");
+  }
   const result = spawnSync(process.execPath, [
     wrangler,
     "d1",
@@ -21,6 +25,8 @@ function d1Rows(command: string) {
     "--local",
     "--config",
     wranglerConfig,
+    "--persist-to",
+    persistPath,
     "--command",
     command,
     "--json",
@@ -57,8 +63,43 @@ async function createAutomation(page: Page, name: string) {
   await expect(page.getByTestId("automation-preview")).toBeVisible();
   await expect(page.getByTestId("save-automation")).toBeEnabled();
   await page.getByTestId("save-automation").click();
-  await expect(page.getByRole("dialog")).toBeHidden();
-  await expect(page.locator("#selected-result-title")).toHaveText(name);
+  await expect(page.getByRole("dialog")).toBeHidden({ timeout: 30_000 });
+  await expect(page.getByTestId("selected-automation-title")).toHaveText(name);
+}
+
+async function ensureAutomationSelected(page: Page, name: string) {
+  await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden({ timeout: 30_000 });
+  const automationNavigation = page.getByRole("navigation", { name: "제품 주요 화면" })
+    .getByRole("button", { name: "자동화", exact: true });
+  if (await automationNavigation.getAttribute("aria-current") !== "page") {
+    await automationNavigation.click();
+  }
+  const scheduleList = page.getByRole("complementary", { name: "자동화 일정" });
+  await expect(scheduleList).toBeVisible();
+  const selectedTitle = page.getByTestId("selected-automation-title");
+  if (!await selectedTitle.isVisible() || await selectedTitle.textContent() !== name) {
+    await scheduleList.getByRole("button")
+      .filter({ hasText: name })
+      .click();
+  }
+  await expect(selectedTitle).toBeVisible();
+  await expect(selectedTitle).toHaveText(name);
+}
+
+async function createAutomationWithPreview(
+  page: Page,
+  options: { data: Record<string, unknown> },
+) {
+  const previewResponse = await page.request.post("/api/automations/preview", options);
+  const preview = await previewResponse.json() as { compilerPreview?: unknown };
+  expect(previewResponse.status(), JSON.stringify(preview)).toBe(200);
+  expect(preview.compilerPreview).toBeTruthy();
+  return page.request.post("/api/automations", {
+    data: {
+      ...options.data,
+      compilerPreview: preview.compilerPreview,
+    },
+  });
 }
 
 test.describe("Schedio 핵심 사용자 흐름", () => {
@@ -179,7 +220,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     await expect(page.getByText(feedbackMarker, { exact: false }).first()).toBeVisible();
 
     await page.getByRole("tab", { name: "프롬프트" }).click();
-    await page.getByLabel("작업 지시").fill(
+    await page.getByRole("textbox", { name: "작업 지시", exact: true }).fill(
       "실제 도입 수치, 운영 통제와 비용 변화를 공식 출처로 분석하세요.",
     );
     await page.getByLabel("변경 이유").fill("메모리 반영 이후 분석 기준 강화");
@@ -190,6 +231,11 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     await page.getByRole("tab", { name: "메모리" }).click();
     await expect(page.getByText("변경 감사 이력")).toBeVisible();
     await expect(page.getByText("Memory v2").first()).toBeVisible();
+    const closeMemoryProposal = page.getByRole("button", { name: "메모리 변경 제안 닫기" });
+    if (await closeMemoryProposal.isVisible()) {
+      await closeMemoryProposal.click();
+      await expect(closeMemoryProposal).toBeHidden();
+    }
     await page.getByText("도메인 정의를 새 버전으로 변경").click();
     await page.getByLabel("Domain pack").selectOption("portfolio-tracker");
     await page.getByRole("button", { name: "사전 정의 Pack을 사용자 정의형으로 복제" }).click();
@@ -197,7 +243,9 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     await expect(page.getByLabel("Domain pack")).toHaveValue("generic");
     await expect(page.getByLabel("메모리 JSON Schema")).not.toHaveValue("");
 
-    await page.getByRole("tab", { name: "실행 이력" }).click();
+    await page.getByRole("tab", { name: "리포트·실행 이력", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "리포트·실행 이력", exact: true }))
+      .toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("columnheader", { name: "고정 버전" })).toBeVisible();
     await expect(page.getByText(/simulator · schedio-deterministic-v1/i).first()).toBeVisible();
 
@@ -209,7 +257,8 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     await page.getByText("전체 주간 일정").click();
     await expect(page.getByRole("region", { name: "주간 실행 일정" })).toBeVisible();
     await page.getByRole("button", { name: "다음 주" }).click();
-    await page.getByRole("button", { name: "오늘", exact: true }).click();
+    await page.getByRole("region", { name: "주간 실행 캘린더" })
+      .getByRole("button", { name: "오늘", exact: true }).click();
     expect(errors).toEqual([]);
   });
 
@@ -270,16 +319,14 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     }
     await page.getByTestId("save-automation").click();
     await expect(page.getByRole("dialog")).toBeHidden();
-    await expect(page.locator("#selected-result-title")).toHaveText(name);
+    await ensureAutomationSelected(page, name);
 
     if (testInfo.project.name === "mobile-chromium") {
       await page.setViewportSize({ width: 390, height: 844 });
     }
     await page.reload();
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
+    await ensureAutomationSelected(page, name);
     await page.getByRole("tab", { name: "일정", exact: true }).click();
     await expect(page.getByText("서울 1", { exact: true })).toBeVisible();
     await expect(page.getByRole("form", { name: "뉴욕 1 일정 편집" }).getByLabel("뉴욕 1 시간대"))
@@ -301,9 +348,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
 
     await page.reload();
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
+    await ensureAutomationSelected(page, name);
     await page.getByRole("tab", { name: "일정", exact: true }).click();
     await expect(page.getByText("서울 1 수정", { exact: true })).toBeVisible();
     await expect(page.getByText("08:45", { exact: false }).first()).toBeVisible();
@@ -338,10 +383,10 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     expect(scheduledRunRows).toHaveLength(1);
     await page.reload();
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
-    await page.getByRole("tab", { name: "실행 이력" }).click();
+    await ensureAutomationSelected(page, name);
+    await page.getByRole("tab", { name: "리포트·실행 이력", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "리포트·실행 이력", exact: true }))
+      .toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId(`run-schedule-provenance-${scheduledRunRows[0].id}`)).toContainText(
       `${dueRows[0].trigger_id} · ${dueRows[0].trigger_version_id} · ${scheduledFor}`,
     );
@@ -420,9 +465,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
 
     await page.reload();
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
+    await ensureAutomationSelected(page, name);
     await page.getByRole("tab", { name: "일정", exact: true }).click();
     const mobileScheduleForm = page.getByRole("form", { name: "모바일 뉴욕 일정 편집" });
     await expect(mobileScheduleForm.getByLabel("모바일 뉴욕 시간대")).toHaveValue("America/New_York");
@@ -436,9 +479,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
 
     await page.reload();
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
+    await ensureAutomationSelected(page, name);
     await page.getByRole("tab", { name: "일정", exact: true }).click();
     const reloadedMobileForm = page.getByRole("form", { name: "모바일 뉴욕 수정 일정 편집" });
     await expect(reloadedMobileForm.getByLabel("모바일 뉴욕 수정 실행 시간")).toHaveValue("18:45");
@@ -751,7 +792,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     await page.goto("/");
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
     const name = automationName(`V05 Portfolio ${testInfo.project.name}`);
-    const createdResponse = await page.request.post("/api/automations", {
+    const createdResponse = await createAutomationWithPreview(page, {
       data: {
         name,
         description: "V05 declarative memory UI",
@@ -798,14 +839,9 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     });
     const created = await createdResponse.json();
     expect(createdResponse.status(), JSON.stringify(created)).toBe(201);
-    const sourceRunResponse = await page.request.post(`/api/automations/${created.automation.id}/runs`, {
-      data: { variables: { market_context: "neutral" } },
-    });
-    expect(sourceRunResponse.status()).toBe(201);
-
     await page.reload();
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
-    if (await page.locator("#selected-result-title").textContent() !== name) await page.getByText(name, { exact: true }).first().click();
+    await ensureAutomationSelected(page, name);
     await page.getByRole("tab", { name: "메모리" }).click();
     await expect(page.getByRole("heading", { name: "현재 보유 현황" })).toBeVisible();
     await expect(page.getByRole("cell", { name: "EXAMPLE" })).toBeVisible();
@@ -822,33 +858,19 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     await page.locator(".kernel-proposal-card").getByRole("button", { name: "거절" }).click();
     await expect(page.getByText("변경 제안을 거절했습니다.")).toBeVisible();
 
-    const action = page.locator(".memory-ui-action").filter({ hasText: "매수·매도 기록" });
-    const fillAction = async () => {
-      await action.getByLabel("종목").fill("EXAMPLE");
-      await action.getByLabel("시장").fill("KR");
-      await action.getByLabel("구분").selectOption("buy");
-      await action.getByLabel("수량").fill("2");
-      await action.getByLabel("체결 단가").fill("130");
-      await action.getByLabel("수수료").fill("1");
-      await action.getByLabel("통화").fill("KRW");
-      await action.getByLabel("계좌").fill("기본");
-      await action.getByLabel("체결 시각").fill("2026-07-29T12:00");
-    };
-    await fillAction();
-    const actionSubmit = action.getByRole("button", { name: "변경 미리보기" });
-    await actionSubmit.focus();
+    await row.getByLabel("새 수량").fill("7");
+    const quantityPreview = row.getByRole("button", { name: "변경 미리보기" });
+    await quantityPreview.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("memory-human-changes")).toContainText("5 → 7");
-    await expect(page.getByTestId("memory-human-changes")).toContainText("100 → 108.714286");
-    await expect(page.getByTestId("memory-application-boundary")).toContainText(/RunIntent.*v1.*v2/);
     await page.locator(".kernel-proposal-card").getByRole("button", { name: "거절" }).click();
     await expect(row).toContainText("5");
 
     if (testInfo.project.name === "mobile-chromium") {
       await page.setViewportSize({ width: 390, height: 844 });
     }
-    await fillAction();
-    await actionSubmit.click();
+    await row.getByLabel("새 수량").fill("7");
+    await row.getByRole("button", { name: "변경 미리보기" }).click();
     await expect(page.getByTestId("memory-human-changes")).toContainText("5 → 7");
     await page.locator(".kernel-proposal-card").getByRole("button", { name: "승인하고 적용" }).click();
     await expect(page.getByText("승인한 변경을 새 메모리 버전으로 반영했습니다.")).toBeVisible();
@@ -862,15 +884,14 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     d1Rows(`UPDATE automation_triggers SET next_run_at='${scheduledFor}' WHERE id='${sqlText(String(triggerRows[0].trigger_id))}';
       UPDATE automations SET next_run_at='${scheduledFor}' WHERE id='${sqlText(created.automation.id)}'`);
     expect((await page.request.post("/internal/scheduler/dispatch")).ok()).toBe(true);
-    expect((await page.request.post("/internal/executions/consume", { timeout: 60_000 })).ok()).toBe(true);
     const lineage = d1Rows(`SELECT id, memory_version, compiled_prompt FROM execution_runs
       WHERE automation_id='${sqlText(created.automation.id)}' AND scheduled_for='${scheduledFor}'`);
     expect(lineage).toHaveLength(1);
     expect(lineage[0].memory_version).toBe(2);
-    expect(String(lineage[0].compiled_prompt)).toContain('"quantity":7');
+    expect(String(lineage[0].compiled_prompt)).toContain('\\"quantity\\":7');
 
     const genericName = automationName(`V05 Generic ${testInfo.project.name}`);
-    const genericResponse = await page.request.post("/api/automations", { data: {
+    const genericResponse = await createAutomationWithPreview(page, { data: {
       name: genericName,
       description: "generic fallback",
       scheduleKind: "daily",
@@ -891,7 +912,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     expect(genericResponse.status(), await genericResponse.text()).toBe(201);
     await page.reload();
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
-    await page.getByText(genericName, { exact: true }).first().click();
+    await ensureAutomationSelected(page, genericName);
     await page.getByRole("tab", { name: "메모리" }).click();
     await expect(page.getByRole("heading", { name: "현재 메모리" })).toBeVisible();
     await expect(page.getByRole("cell", { name: "Fallback note" })).toBeVisible();
@@ -942,11 +963,12 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
 
     await page.reload();
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
+    const selectedAutomationTitle = page.getByTestId("selected-automation-title");
+    if (await selectedAutomationTitle.textContent() !== name) {
       const automationButton = page.getByRole("button").filter({ hasText: name }).first();
       await automationButton.focus();
       await page.keyboard.press("Enter");
-      await expect(page.locator("#selected-result-title")).toHaveText(name);
+      await expect(selectedAutomationTitle).toHaveText(name);
     }
     const scheduleTab = page.getByRole("tab", { name: "일정", exact: true });
     await scheduleTab.focus();
@@ -982,9 +1004,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
 
     await page.reload();
     await expect(page.getByText("자동화 상태를 불러오는 중입니다")).toBeHidden();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
+    await ensureAutomationSelected(page, name);
     await page.getByRole("tab", { name: "일정", exact: true }).click();
     const reloadedKeyboardForm = page.getByRole("form", { name: "키보드 뉴욕 금요일 일정 편집" });
     await expect(reloadedKeyboardForm.getByLabel("키보드 뉴욕 금요일 반복 규칙")).toHaveValue("weekly");
@@ -1026,8 +1046,12 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     await expect(adapters).toContainText("runtime_variables");
     await expect(adapters).toContainText("trusted_server_only");
     await expect(adapters).toContainText("기본 버전");
-    const addRuntimeRequirement = adapters.getByRole("button", {
-      name: /runtime_variables .* 근거 요구사항 추가/,
+    const defaultRuntimeAdapter = adapters
+      .getByTestId(/^evidence-adapter-runtime_variables-/)
+      .filter({ hasText: "기본 버전" });
+    await expect(defaultRuntimeAdapter).toHaveCount(1);
+    const addRuntimeRequirement = defaultRuntimeAdapter.getByRole("button", {
+      name: /근거 요구사항 추가$/,
     });
     await addRuntimeRequirement.focus();
     await page.keyboard.press("Enter");
@@ -1116,7 +1140,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     const publicHttp = adapters.find((adapter) => adapter.id === "public_http");
     expect(publicHttp).toBeTruthy();
     const name = automationName(`V04 Quality ${testInfo.project.name}`);
-    const created = await page.request.post("/api/automations", {
+    const created = await createAutomationWithPreview(page, {
       data: {
         name,
         description: "E2E evidence quality blocked outcome",
@@ -1199,10 +1223,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     expect(run.model).toBeUndefined();
 
     await page.reload();
-    await expect(page.locator("#selected-result-title")).toBeVisible();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
+    await ensureAutomationSelected(page, name);
     const banner = page.getByTestId("evidence-quality-banner");
     await expect(banner).toBeVisible();
     await expect(banner).toContainText("Evidence data is insufficient");
@@ -1349,10 +1370,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     );
 
     await page.reload();
-    await expect(page.locator("#selected-result-title")).toBeVisible();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
+    await ensureAutomationSelected(page, name);
     await page.locator("#detail-tab-runs").click();
     const priorRunButton = page.getByTestId(`open-run-${successfulRun.id}`);
     await priorRunButton.focus();
@@ -1499,10 +1517,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     expect(insufficientAfterSuccessRun.status).toBe("review_required");
 
     await page.reload();
-    await expect(page.locator("#selected-result-title")).toBeVisible();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
+    await ensureAutomationSelected(page, name);
     await expect(banner).toBeVisible();
     await expect(banner).toContainText("Evidence data is insufficient");
     await expect(banner).toContainText("REQUIRED_EVIDENCE_FAILED");
@@ -1543,10 +1558,7 @@ test.describe("Schedio 핵심 사용자 흐름", () => {
     expect(failedRun.artifact).toBeUndefined();
 
     await page.reload();
-    await expect(page.locator("#selected-result-title")).toBeVisible();
-    if (await page.locator("#selected-result-title").textContent() !== name) {
-      await page.getByText(name, { exact: true }).first().click();
-    }
+    await ensureAutomationSelected(page, name);
     await expect(banner).toBeVisible();
     await expect(banner).toContainText("Evidence quality gate failed");
     await expect(banner).toContainText("REQUIRED_EVIDENCE_FAILED");

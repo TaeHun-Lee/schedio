@@ -8,6 +8,7 @@ import {
   FileCheck2,
   FileText,
   LoaderCircle,
+  Search,
   ShieldCheck,
   ShieldAlert,
 } from "lucide-react";
@@ -45,6 +46,13 @@ function occurrenceTime(occurrence: DashboardOccurrence) {
     ?? occurrence.completedAt
     ?? occurrence.startedAt
     ?? occurrence.createdAt;
+}
+
+function localCalendarDay(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 function OccurrenceCard({
@@ -300,6 +308,16 @@ export function ReportHistoryPanel({
   )).sort((left, right) => occurrenceTime(right).localeCompare(occurrenceTime(left)));
   const viewerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const { fromDay, toDay } = dashboardRangeToLocalCalendarDays(range, viewerTimeZone);
+  const selectRecentDays = (days: number) => {
+    const toDate = new Date();
+    const fromDate = new Date(toDate);
+    fromDate.setDate(fromDate.getDate() - (days - 1));
+    void onRangeChange(localInclusiveCalendarDaysToDashboardRange({
+      fromDay: localCalendarDay(fromDate),
+      toDay: localCalendarDay(toDate),
+      timeZone: viewerTimeZone,
+    }));
+  };
   return (
     <section className="report-history-shell" aria-labelledby="report-history-title">
       <header className="today-occurrence-heading report-history-heading">
@@ -313,9 +331,11 @@ export function ReportHistoryPanel({
           </div>
         </div>
         <div className="report-heading-stat" aria-label={`조회된 리포트 ${reports.length}건`}>
-          <small>조회된 리포트</small>
-          <strong>{reports.length}</strong>
-          <span>완료 결과</span>
+          <span className="report-heading-stat-icon" aria-hidden="true"><FileText size={19} /></span>
+          <span className="report-heading-stat-copy">
+            <small>조회 결과</small>
+            <span><strong>{reports.length}</strong>개의 리포트</span>
+          </span>
         </div>
       </header>
       <form
@@ -334,17 +354,25 @@ export function ReportHistoryPanel({
         <div className="report-range-copy">
           <span className="report-range-icon" aria-hidden="true"><CalendarDays size={19} /></span>
           <span><strong>조회 기간</strong><small>완료 날짜를 기준으로 검색합니다.</small></span>
+          <div className="report-range-presets" role="group" aria-label="빠른 기간 선택">
+            <button type="button" onClick={() => selectRecentDays(1)}>오늘</button>
+            <button type="button" onClick={() => selectRecentDays(7)}>최근 7일</button>
+            <button type="button" onClick={() => selectRecentDays(30)}>최근 30일</button>
+          </div>
         </div>
-        <label><span>시작일</span><input key={fromDay} type="date" name="from" defaultValue={fromDay} required /></label>
-        <ArrowRight className="report-range-arrow" size={17} aria-hidden="true" />
-        <label><span>종료일</span><input key={toDay} type="date" name="to" defaultValue={toDay} required /></label>
-        <button className="secondary-button report-range-submit" type="submit">리포트 조회</button>
+        <fieldset className="report-range-fields">
+          <legend className="sr-only">시작일과 종료일</legend>
+          <label><span>시작일</span><input key={fromDay} type="date" name="from" defaultValue={fromDay} required /></label>
+          <ArrowRight className="report-range-arrow" size={17} aria-hidden="true" />
+          <label><span>종료일</span><input key={toDay} type="date" name="to" defaultValue={toDay} required /></label>
+        </fieldset>
+        <button className="secondary-button report-range-submit" type="submit"><Search size={16} aria-hidden="true" />리포트 조회</button>
       </form>
       <section className="panel occurrence-group report-list-panel" aria-labelledby="report-list-title">
         <header className="report-list-header">
           <span className="occurrence-group-icon" aria-hidden="true"><FileText size={18} /></span>
           <div><h2 id="report-list-title">리포트 이력</h2><p>생성 당시의 결과와 실행 맥락을 그대로 엽니다.</p></div>
-          <strong className="occurrence-count" aria-label={`${reports.length}건`}>{reports.length}</strong>
+          <strong className="occurrence-count report-list-count" aria-label={`${reports.length}건`}>{reports.length}<span>건</span></strong>
         </header>
         {reports.length ? (
           <ul className="report-history-list">
@@ -354,9 +382,15 @@ export function ReportHistoryPanel({
           </ul>
         ) : (
           <div className="empty-state report-empty-state">
-            <span className="report-empty-icon" aria-hidden="true"><FileCheck2 size={24} /></span>
-            <p>이 기간에 완료된 리포트가 없습니다</p>
-            <span>다른 날짜를 선택하거나 새 자동화의 실행이 완료된 후 다시 확인해 주세요.</span>
+            <span className="report-empty-icon" aria-hidden="true"><FileCheck2 size={25} /></span>
+            <div className="report-empty-copy">
+              <small>검색 결과 없음</small>
+              <p>선택한 기간에는 완료된 리포트가 없어요</p>
+              <span>기간을 넓히거나 새 자동화의 실행이 완료된 후 다시 확인해 주세요.</span>
+              <button className="report-empty-action" type="button" onClick={() => selectRecentDays(7)}>
+                <CalendarClock size={15} aria-hidden="true" />최근 7일 보기<ArrowRight size={14} aria-hidden="true" />
+              </button>
+            </div>
           </div>
         )}
       </section>

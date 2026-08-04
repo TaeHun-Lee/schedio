@@ -6,7 +6,7 @@
 
 필수 운영 비밀:
 
-- `OPENAI_API_KEY`: OpenAI Responses API 호출용
+- `OPENAI_API_KEY`: OpenAI Responses API 경로를 사용할 때 필요합니다. Self-host Codex CLI 경로에서는 아래의 로그인된 Codex 설정으로 대체합니다.
 - `SCHEDIO_INTERNAL_SECRET`: 내부 디스패치·consumer·reconcile·retention API 보호용
 
 선택 설정:
@@ -14,6 +14,23 @@
 - `OPENAI_MODEL`: 자동화 저장 모델을 대신할 운영 모델
 - `SCHEDIO_ENVIRONMENT`: `staging` 또는 `production`
 - `SCHEDIO_NOTIFICATION_WEBHOOK_URL`: 완료·실패 알림 webhook
+
+Pi에서 OpenAI Responses API 대신 로그인된 Codex CLI를 애플리케이션 Model Gateway로 사용할 때는 다음 값을 같은 Schedio 앱 프로세스에 설정합니다.
+
+- `SCHEDIO_MODEL_GATEWAY=codex_cli`: 새 실행의 immutable model profile을 `codex_cli`로 고정합니다.
+- `SCHEDIO_CODEX_CLI_PATH`: 앱 서비스 계정이 실행할 수 있는 `codex` 실행 파일의 절대 경로입니다.
+- `SCHEDIO_CODEX_HOME`: 해당 서비스 계정의 로그인된 Codex home 절대 경로입니다. 필수입니다. 첫 실행은 크기 제한·형식 검증한 `auth.json`을 Schedio 전용 `.schedio-auth.json`으로 bootstrap하고, 이후 실행은 배타 `.schedio-auth.lock`을 보유한 동안 이 상태만 격리 home에 복사한 뒤 Codex가 회전한 인증 문서를 같은 디렉터리의 임시 파일에서 원자적으로 교체합니다. 외부 로그인은 원본 `auth.json`만 바꾸므로 실행 중에도 덮어쓰지 않으며, 여러 서비스 프로세스의 동시 writer는 `CODEX_CLI_AUTH_LOCKED`로 fail closed 합니다. 재로그인 자격 증명으로 다시 bootstrap하려면 서비스를 중지하고 `.schedio-auth.json`을 제거한 뒤 서비스를 시작합니다. 비정상 종료로 `.schedio-auth.lock`이 남으면 서비스가 완전히 중지됐음을 확인한 뒤에만 lock을 제거합니다.
+- `SCHEDIO_CODEX_MODEL`: CLI에 `--model`로 전달하고 실행 계보에 고정할 exact model입니다.
+
+이 모드는 self-hosted Node runtime에서만 지원합니다. Cloudflare runtime에 `SCHEDIO_MODEL_GATEWAY=codex_cli`를 설정하면 readiness와 실행이 fail closed합니다. 실행기는 `--ephemeral`, exact output schema, read-only sandbox를 사용하고 shell·web search·subagent·MCP·app 도구를 CLI override로 끈 임시 작업 디렉터리에서 실행합니다. 인증 갱신을 보존하기 위해 로그인된 원본 Codex home은 사용하지만 실행을 한 번에 하나로 직렬화합니다. 자식 프로세스 환경은 allowlist 방식으로 만들기 때문에 `SCHEDIO_INTERNAL_SECRET`, `SCHEDIO_EVIDENCE_PROVIDER_CREDENTIALS`, `OPENAI_API_KEY`를 전달하지 않습니다. Codex CLI가 ChatGPT 로그인으로 실행될 때 token별 API 비용은 관측할 수 없으므로 usage는 `not_applicable`/`external_subscription`, token과 estimated micro-USD는 `null`로 기록합니다. 이는 무료라는 뜻이 아니라 외부 구독·quota에 의해 과금·제한된다는 뜻입니다.
+
+Portfolio 2.7의 현재 Yahoo Finance chart provider는 공개 endpoint를 사용하므로 API key가 필요 없습니다. 이전 Portfolio 2.5/2.6 실행의 exact replay 또는 해당 Pack을 명시적으로 실행할 때 사용하는 Twelve Data provider에는 앱의 mode 0600 EnvironmentFile에 다음 JSON binding을 넣습니다. 실제 키는 저장소, 빌드 산출물, 명령 출력, 로그에 복사하지 않습니다.
+
+```bash
+SCHEDIO_EVIDENCE_PROVIDER_CREDENTIALS='{"twelve-data-portfolio-v1":"replace-with-runtime-secret"}'
+```
+
+저장소의 `deploy/systemd/schedio-runtime.env.example`을 시작점으로 사용할 수 있습니다. `SCHEDIO_SIMULATOR_MODE`는 실제 CLI 실행 환경에서 `disabled`로 두고, 재시작 후 `/api/health/ready`의 `checks.model=codex_cli`와 `checks.evidenceProviders[].configured=true`를 확인합니다.
 
 외부 signed webhook의 secret은 평문으로 저장하지 않고 SHA-256 digest만 D1에 저장합니다. 내부 event endpoint와 lifecycle processor는 `SCHEDIO_INTERNAL_SECRET`으로 보호합니다.
 
@@ -242,11 +259,17 @@ Webhook 전달은 publication-eligible artifact에 대해서만 시작합니다.
 일반적인 briefing·report·checklist 성공만으로 Primary Feature를 승인하지 않습니다. 아래 두 대표 자동화는 `SCHEDIO_SIMULATOR_MODE`를 제거한 애플리케이션 Model Gateway와 실제 source adapter를 사용하고, 각 실행의 automation/trigger/version/run/checkpoint/artifact ID를 보존해야 합니다.
 
 1. Portfolio 자동화
-   - 한국 장 시작 전·장중·마감 전과 미국 장 시작 전·장중·마감 전의 여섯 schedule을 서로 다른 trigger로 등록합니다.
+   - 일반 회귀에는 한국 장 시작 전·장중·마감 전과 미국 장 시작 전·장중·마감 전의 여섯 schedule을 서로 다른 trigger로 등록합니다. 미국 정규장 개장 30분 후 점검은 Portfolio 2.7의 `us-open-plus-30` template을 복사해 `10:00 America/New_York`, `holidayPolicy=skip`, exact XNYS calendarRef가 유지되는지 별도로 확인합니다.
    - 초기 승인된 MemorySnapshot에 수량 5인 position을 저장하고, 여섯 occurrence가 같은 고정 memory version을 사용해 중복 없이 실행되는지 확인합니다.
+   - provider의 보유 종목 universe는 prompt 본문이 아니라 pinned MemorySnapshot의 `position` record에서만 계산합니다. 따라서 보유 종목·수량·평균단가·시장·통화를 position record로 넣습니다. prompt에 계좌 표를 붙여넣는 것만으로는 보유 종목 quote가 수집되지 않습니다.
+   - 실행 가능한 계좌/주문 판단에는 세 개의 pinned `constraint` record도 필요합니다. value를 각각 `{ "kind": "cash_balance", "currency": "USD", "amount": 2029.90 }`, `{ "kind": "cash_balance", "currency": "KRW", "amount": 4000000 }`, `{ "kind": "cash_reserve_minimum", "currency": "USD", "amount": 2000 }` 형태로 저장합니다. 같은 kind/currency가 서로 다른 값으로 중복되거나 하나라도 없으면 account authority를 불완전하게 보고 actionable publication을 차단합니다. `note`나 prompt 안의 숫자는 주문 gate의 현금·reserve 권한으로 사용하지 않습니다.
    - 앱에서 `buy 2` 변경을 preview한 뒤 명시적으로 승인하고, 이미 queued인 occurrence는 수량 5를 유지하며 승인 후 생성된 occurrence부터 수량 7을 사용하는지 확인합니다.
-   - live market/calendar evidence의 adapter id·version·implementation digest, publisher, publishedAt/capturedAt, freshness와 source projection이 exact checkpoint/artifact에 일치해야 합니다.
+   - Portfolio 2.7은 position 종목에 더해 SPY, QQQ, DIA, IWM, SOXX, SMH, VIX, DXY, US10Y, USD/KRW와 비교 후보 VTI, VXUS, DGRO, QUAL, XLV, XLU를 Yahoo Finance chart endpoint에서 고정 수집합니다. 지표 mapping은 VIX=`^VIX`, DXY=`DX-Y.NYB`, US10Y=`^TNX`, USD/KRW=`KRW=X`로 authority에 고정됩니다. API key나 credit는 필요 없지만 endpoint는 공식 주문 시세가 아니며 지연될 수 있습니다. 요청 하나라도 실패하거나 응답의 symbol·timestamp·가격 필드가 유효하지 않으면 일부 값만으로 보고서를 성공시키지 않고 전체 시장 snapshot을 fail closed합니다.
+   - Fed·BLS·CNBC·MarketWatch의 네 current news feed는 모두 required evidence입니다. 네트워크 차단, 비정상 응답, malformed·stale·future-dated RSS 또는 시장 quote 하나의 실패도 `data_insufficient`로 끝나는지 확인합니다.
+   - live market/news/calendar evidence의 adapter id·version·implementation digest, publisher, publishedAt/capturedAt, freshness와 source projection이 exact checkpoint/artifact에 일치해야 합니다. 이전 실행의 `executiveSummary`는 Portfolio 2.7 모델 prompt에서 제거되며, 가격·시황은 현재 pinned evidence에서만 나와야 합니다. report evaluator는 position 수량·평균단가·상태, 현금·reserve, 계좌 합계/비중, ranking/strategy/order의 symbol-evidence 결박, limit price 상한, order/action evidence 일치, TOSS 미연결 상태를 모두 검증합니다.
+   - TOSS 현재가와 실제 적용환율을 직접 수집하는 provider는 없습니다. report의 `tossPriceAvailable=false`, 지연 가능성, TOSS 호가창 지정가 재확인 문구가 유지되어야 하며 Schedio 결과로 주문을 자동 전송하지 않습니다.
    - market evidence가 missing·failed·stale·unknown이거나 adapter/source/claim 연결이 위조된 음성 사례는 `succeeded` 또는 delivery 가능 결과가 아니라 `data_insufficient`, `review_required` 또는 `blocked`로 끝나야 합니다.
+   - XNYS calendar authority의 현재 데이터 범위는 2026~2028입니다. 2029년 occurrence를 만들기 전에 새 exact calendar version과 Pack/template ref를 전진 추가합니다.
 
 2. IT Trend 자동화
    - daily 또는 weekly schedule에서 trusted live feed를 수집하고 exactly five Top 5 항목의 publisher·publishedAt·sourceRef·contentHash와 순위를 artifact에서 확인합니다.

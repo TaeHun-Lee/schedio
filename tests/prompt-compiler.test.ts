@@ -206,6 +206,41 @@ test("compiler lineage identity accepts only exact current parity and explicit a
   }), CompilerLineageIntegrityError);
 });
 
+test("a Pack can withhold the previous result summary from the model prompt", () => {
+  const portfolioPack = resolveDomainPack("portfolio-tracker");
+  const sentinel = "PREVIOUS_PRICE_SENTINEL_123456";
+  const input = buildPromptCompilerInput({
+    automation: { ...automationFixture, domainPackId: portfolioPack.id },
+    promptVersion: promptFixture,
+    memoryRecords: [],
+    domainDefinition: {
+      ...domainFixture,
+      packId: portfolioPack.id,
+      packRef: {
+        id: portfolioPack.manifest.id,
+        version: portfolioPack.manifest.version,
+        contractVersion: portfolioPack.manifest.contractVersion,
+        implementationDigest: portfolioPack.manifest.implementationDigest,
+      },
+      promptFragment: portfolioPack.promptFragment,
+      reportSchema: portfolioPack.reportSchema,
+      evidenceRequirements: portfolioPack.evidenceRequirements,
+      evidenceQualityPolicy: portfolioPack.evidenceQualityPolicy,
+    },
+    executionInput: {
+      capturedAt: "2026-08-05T14:00:00.000Z",
+      source: "scheduled",
+      variables: {},
+      previousRunSummary: sentinel,
+    },
+    previousResultArtifactId: "artifact-previous",
+  });
+
+  assert.equal(input.previousRun.resultArtifactId, "artifact-previous");
+  assert.equal(input.previousRun.summary, null);
+  assert.doesNotMatch(compilePromptContract(input), new RegExp(sentinel));
+});
+
 test("프롬프트 블록 순서와 실행 입력을 고정한다", () => {
   const prompt = compilePrompt({
     automation: automationFixture,

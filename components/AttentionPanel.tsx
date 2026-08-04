@@ -66,11 +66,12 @@ export function AttentionPanel({
                 onClick={() => onAction(item, item.recoveryAction)}
                 disabled={busyId === item.id || item.status === "processing"}
                 data-testid={`attention-action-${item.recoveryAction}`}
+                aria-live={item.status === "processing" ? "polite" : undefined}
               >
-                {busyId === item.id
+                {busyId === item.id || item.status === "processing"
                   ? <LoaderCircle className="spin" size={15} aria-hidden="true" />
                   : null}
-                {actionLabels[item.recoveryAction]}
+                {item.status === "processing" ? "처리 중" : actionLabels[item.recoveryAction]}
               </button>
               <button
                 className="attention-arrow"

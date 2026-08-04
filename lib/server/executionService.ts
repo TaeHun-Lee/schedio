@@ -941,6 +941,13 @@ function resolvePinnedModelProfile(
   compiledPrompt: string,
 ): ModelProfileRef {
   const bindings = getRuntimeEnv();
+  if (bindings.SCHEDIO_MODEL_GATEWAY === "codex_cli") {
+    return createPinnedModelProfile(
+      "codex_cli",
+      bindings.SCHEDIO_CODEX_MODEL?.trim() || automationRow.model || "gpt-5.5",
+      compiledPrompt,
+    );
+  }
   if (!bindings.OPENAI_API_KEY?.trim() && bindings.SCHEDIO_SIMULATOR_MODE === "enabled") {
     return createPinnedModelProfile("simulator", "schedio-deterministic-v1", compiledPrompt);
   }
@@ -4251,6 +4258,13 @@ export async function readiness() {
   ).first<{ count: number }>();
   const env = getRuntimeEnv();
   const simulatorEnabled = env.SCHEDIO_SIMULATOR_MODE === "enabled";
+  const codexCliEnabled = env.SCHEDIO_MODEL_GATEWAY === "codex_cli";
+  const codexCliReady = codexCliEnabled
+    && Boolean(env.SCHEDIO_CODEX_CLI_PATH?.trim())
+    && typeof env.SCHEDIO_CODEX_CLI_EXECUTOR === "function";
+  const modelReady = codexCliEnabled
+    ? codexCliReady
+    : Boolean(env.OPENAI_API_KEY || simulatorEnabled);
   const internalAuthReady = Boolean(env.SCHEDIO_INTERNAL_SECRET) || simulatorEnabled;
   const providerBindings = evidenceProviderReadiness(
     listDomainPacks(),
@@ -4258,15 +4272,17 @@ export async function readiness() {
   );
   return {
     ready: Boolean(d1Result)
-      && Boolean(env.OPENAI_API_KEY || simulatorEnabled)
+      && modelReady
       && internalAuthReady,
     checks: {
       d1: Boolean(d1Result),
-      model: env.OPENAI_API_KEY
-        ? "openai"
-        : simulatorEnabled
-          ? "simulator"
-          : "missing",
+      model: codexCliEnabled
+        ? codexCliReady ? "codex_cli" : "missing"
+        : env.OPENAI_API_KEY
+          ? "openai"
+          : simulatorEnabled
+            ? "simulator"
+            : "missing",
       internalAuth: internalAuthReady ? "configured" : "missing",
       r2: Boolean(env.ARTIFACTS),
       queueDepth: Number(queueResult?.count ?? 0),

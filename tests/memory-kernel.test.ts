@@ -252,7 +252,7 @@ test("Domain Pack resolution pins the full historical identity including contrac
   });
   const latest = resolveDomainPack("portfolio-tracker");
   assert.equal(legacy.manifest.version, "1.0.0");
-  assert.equal(latest.manifest.version, "2.6.0");
+  assert.equal(latest.manifest.version, "2.7.0");
   assert.throws(() => resolveDomainPack({
     id: "portfolio-tracker",
     version: "1.0.0",
@@ -818,7 +818,7 @@ test("Portfolio v2.1 resolves omitted accounts safely, normalizes identity, sepa
   assert.throws(() => adapt([], { executedAt: "not-a-time" }), /ISO date-time/);
 });
 
-test("Portfolio 2.0 exact identity remains unchanged while latest resolves 2.6", () => {
+test("Portfolio 2.0 exact identity remains unchanged while latest resolves 2.7", () => {
   const historical = resolveDomainPack({
     id: "portfolio-tracker",
     version: "2.0.0",
@@ -826,11 +826,11 @@ test("Portfolio 2.0 exact identity remains unchanged while latest resolves 2.6",
     implementationDigest: "sha256:930cfd55084ad9f8dcdd17adb1dbe95d8d91f87ea8c5069a2cf5c9178b1038f3",
   });
   assert.equal(historical.manifest.version, "2.0.0");
-  assert.equal(resolveDomainPack("portfolio-tracker").manifest.version, "2.6.0");
+  assert.equal(resolveDomainPack("portfolio-tracker").manifest.version, "2.7.0");
   assert.notEqual(historical.feedbackAdapter, resolveDomainPack("portfolio-tracker").feedbackAdapter);
 });
 
-test("Portfolio 2.1 and 2.2 remain exactly replayable after the 2.6 registration", () => {
+test("Portfolio 2.1 and 2.2 remain exactly replayable after the 2.7 registration", () => {
   const historical = resolveDomainPack({
     id: "portfolio-tracker",
     version: "2.1.0",
@@ -847,7 +847,7 @@ test("Portfolio 2.1 and 2.2 remain exactly replayable after the 2.6 registration
   assert.equal(historical.publicationEvaluatorRef, undefined);
   assert.equal(historicalV22.publicationEvaluatorRef?.version, "1.0.0");
   assert.equal(historicalV22.evidenceAdapters, undefined);
-  assert.equal(latest.manifest.version, "2.6.0");
+  assert.equal(latest.manifest.version, "2.7.0");
   assert.equal(latest.publicationEvaluatorRef?.id, "portfolio-publication-quality");
 });
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canonicalModelPricingJson,
+  codexCliModelUsage,
   createPinnedModelProfile,
   GPT_4_1_MINI_STANDARD_PRICING_REF,
   isCanonicalModelPricingRef,
@@ -145,6 +146,19 @@ test("unsupported, historical, forged pricing and simulator observations remain 
     simulator.outputTokens,
     simulator.totalTokens,
   ], [0, 0, 0, 0]);
+
+  const codexProfile = createPinnedModelProfile("codex_cli", "gpt-5.5");
+  const codex = codexCliModelUsage(codexProfile);
+  assert.equal(codex.pricingRef.provider, "codex_cli");
+  assert.equal(codex.pricingRef.reason, "external_subscription");
+  assert.equal(codex.costStatus, "not_applicable");
+  assert.equal(codex.estimatedCostMicros, null);
+  assert.deepEqual([
+    codex.inputTokens,
+    codex.cachedInputTokens,
+    codex.outputTokens,
+    codex.totalTokens,
+  ], [null, null, null, null]);
 });
 
 test("operations aggregation sums only known cost and reports unknown/not-applicable by provider and model", () => {

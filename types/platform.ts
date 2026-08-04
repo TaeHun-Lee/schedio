@@ -212,7 +212,7 @@ export interface RunIntent {
 export type EvidenceAdapterRef = DomainEvidenceAdapterRef;
 
 export interface ModelProfileRef {
-  provider: "openai" | "simulator";
+  provider: "openai" | "codex_cli" | "simulator";
   model: string;
   /** Present on newly materialized runs; historical checkpoints remain readable without it. */
   pricingRef?: ModelPricingRef;
